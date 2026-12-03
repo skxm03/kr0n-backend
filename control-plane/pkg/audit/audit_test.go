@@ -536,3 +536,40 @@ func TestRabbitMQEmitter_OnDropInvokedOnBufferSaturation(t *testing.T) {
 		t.Fatalf("expected dropErr to be ErrBufferFull, got %v", dropErr)
 	}
 }
+
+func TestRabbitMQEmitter_CloseRespectsShutdownTimeout(t *testing.T) {
+	tr := &mockTransport{
+		failForever: true,
+		failErr:     errors.New("broker unreachable"),
+	}
+	emitter, err := NewRabbitMQEmitter(EmitterConfig{
+		ServiceName:     "gateway",
+		BufferSize:      32,
+		Workers:         1,
+		MaxRetries:      10,
+		RetryBackoff:    200 * time.Millisecond,
+		ShutdownTimeout: 80 * time.Millisecond,
+		Transport:       tr,
+	})
+	if err != nil {
+		t.Fatalf("NewRabbitMQEmitter: %v", err)
+	}
+
+	for i := 0; i < 10; i++ {
+		_ = emitter.Emit(context.Background(), Event{
+			Action: "gateway.request",
+			Target: Target{Type: "route", ID: "/api/v1/orgs"},
+		})
+	}
+
+	start := time.Now()
+	if err := emitter.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	if elapsed := time.Since(start); elapsed > 500*time.Millisecond {
+		t.Fatalf("expected Close to abort within ShutdownTimeout (~80ms), took %v", elapsed)
+	}
+	if emitter.DroppedCount() == 0 {
+		t.Fatal("expected aborted queued events to be accounted in DroppedCount")
+	}
+}

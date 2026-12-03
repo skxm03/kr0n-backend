@@ -172,7 +172,10 @@ func TestAuditLogMiddleware_APITokenAndDeniedRequests(t *testing.T) {
 	if events[1].Status != pkgAudit.StatusDenied || events[1].Metadata["status"] != http.StatusUnauthorized {
 		t.Fatalf("expected denied status for 401 response, got %+v", events[1])
 	}
-	if events[1].OrganizationID == nil || *events[1].OrganizationID != orgID {
-		t.Fatalf("expected orgID extracted from URL path on 401 request, got %v", events[1].OrganizationID)
+	if events[1].OrganizationID != nil {
+		t.Fatalf("expected nil OrganizationID on unauthenticated 401 request, got %v", events[1].OrganizationID)
+	}
+	if events[1].Metadata["requested_org_id"] != orgID.String() {
+		t.Fatalf("expected requested_org_id=%s in metadata on 401 request, got %v", orgID.String(), events[1].Metadata["requested_org_id"])
 	}
 }

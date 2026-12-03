@@ -74,9 +74,12 @@ func NewAuditLogFactory(deps SharedDeps) middleware.MiddlewareFactory {
 				userID := ""
 				sessionID := ""
 				orgID := ""
+				requestedOrgID := ""
 				tokenID := ""
 				kind := ""
+				authenticated := false
 				if p, ok := middleware.PrincipalFromContext(trackedReq.Context()); ok && p != nil {
+					authenticated = true
 					userID = p.UserID
 					sessionID = p.SessionID
 					orgID = p.OrgID
@@ -84,10 +87,17 @@ func NewAuditLogFactory(deps SharedDeps) middleware.MiddlewareFactory {
 					kind = p.Kind
 				}
 
-				// Fallback: extract org_id from Chi route params or URL path `/api/v1/orgs/{org_id}/...`
-				// so session-authenticated requests are attributed to the target organization.
+				// Fallback: extract org_id from Chi route params or URL path `/api/v1/orgs/{org_id}/...`.
+				// Only attribute OrganizationID on authenticated requests; record unauthenticated probes
+				// in Metadata["requested_org_id"] so spoofed/non-existent URL UUIDs never pollute tenant scope.
 				if strings.TrimSpace(orgID) == "" {
-					orgID = extractOrgIDFromRequest(trackedReq)
+					if extracted := extractOrgIDFromRequest(trackedReq); extracted != "" {
+						if authenticated {
+							orgID = extracted
+						} else {
+							requestedOrgID = extracted
+						}
+					}
 				}
 
 				reqID := middleware.RequestIDFromContext(trackedReq.Context())
@@ -169,6 +179,9 @@ func NewAuditLogFactory(deps SharedDeps) middleware.MiddlewareFactory {
 					}
 					if kind != "" {
 						meta["principal_kind"] = kind
+					}
+					if requestedOrgID != "" {
+						meta["requested_org_id"] = requestedOrgID
 					}
 
 					_ = emitter.Emit(trackedReq.Context(), pkgAudit.Event{

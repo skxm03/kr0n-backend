@@ -2,6 +2,7 @@ package mailer
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"net"
@@ -148,6 +149,15 @@ func (s *SMTPSender) sendMailWithContext(ctx context.Context, addr string, a smt
 	defer func() {
 		_ = client.Close()
 	}()
+
+	if ok, _ := client.Extension("STARTTLS"); ok {
+		if err := client.StartTLS(&tls.Config{
+			ServerName: host,
+			MinVersion: tls.VersionTLS12,
+		}); err != nil {
+			return wrapErr("starttls", err)
+		}
+	}
 
 	if a != nil {
 		if ok, _ := client.Extension("AUTH"); ok {

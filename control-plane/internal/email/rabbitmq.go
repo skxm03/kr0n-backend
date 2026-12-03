@@ -48,15 +48,18 @@ func DeclareQueues(ch *amqp.Channel, queueName string) error {
 	return nil
 }
 
-// RabbitMQSender publishes transactional email jobs to a RabbitMQ queue.
+// RabbitMQSender publishes transactional email jobs to a RabbitMQ queue with publisher confirms
+// and automatic reconnection on connection/channel drops.
 type RabbitMQSender struct {
 	mu        sync.Mutex
+	amqpURL   string
 	conn      *amqp.Connection
 	ch        *amqp.Channel
 	queueName string
+	closed    bool
 }
 
-// NewRabbitMQSender dials RabbitMQ, declares the durable email queue + DLQ, and returns a publisher.
+// NewRabbitMQSender dials RabbitMQ, enables publisher confirms, declares the durable email queue + DLQ, and returns a publisher.
 func NewRabbitMQSender(amqpURL, queueName string) (*RabbitMQSender, error) {
 	if strings.TrimSpace(amqpURL) == "" {
 		return nil, errors.New("email: rabbitmq url is required")
@@ -65,47 +68,73 @@ func NewRabbitMQSender(amqpURL, queueName string) (*RabbitMQSender, error) {
 		queueName = DefaultQueueName
 	}
 
-	conn, err := amqp.Dial(amqpURL)
+	s := &RabbitMQSender{
+		amqpURL:   amqpURL,
+		queueName: queueName,
+	}
+	if err := s.connectLocked(); err != nil {
+		return nil, err
+	}
+	return s, nil
+}
+
+func (s *RabbitMQSender) connectLocked() error {
+	if s.ch != nil {
+		_ = s.ch.Close()
+		s.ch = nil
+	}
+	if s.conn != nil {
+		_ = s.conn.Close()
+		s.conn = nil
+	}
+
+	conn, err := amqp.Dial(s.amqpURL)
 	if err != nil {
-		return nil, fmt.Errorf("dial rabbitmq: %w", err)
+		return fmt.Errorf("dial rabbitmq: %w", err)
 	}
 	ch, err := conn.Channel()
 	if err != nil {
 		_ = conn.Close()
-		return nil, fmt.Errorf("open rabbitmq channel: %w", err)
+		return fmt.Errorf("open rabbitmq channel: %w", err)
 	}
-	if err := DeclareQueues(ch, queueName); err != nil {
+	if err := ch.Confirm(false); err != nil {
 		_ = ch.Close()
 		_ = conn.Close()
-		return nil, err
+		return fmt.Errorf("enable rabbitmq publisher confirms: %w", err)
+	}
+	if err := DeclareQueues(ch, s.queueName); err != nil {
+		_ = ch.Close()
+		_ = conn.Close()
+		return err
 	}
 
-	return &RabbitMQSender{
-		conn:      conn,
-		ch:        ch,
-		queueName: queueName,
-	}, nil
+	s.conn = conn
+	s.ch = ch
+	return nil
 }
 
 // Close closes the underlying AMQP channel and connection.
 func (s *RabbitMQSender) Close() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.closed = true
 	var firstErr error
 	if s.ch != nil {
 		if err := s.ch.Close(); err != nil {
 			firstErr = err
 		}
+		s.ch = nil
 	}
 	if s.conn != nil {
 		if err := s.conn.Close(); err != nil && firstErr == nil {
 			firstErr = err
 		}
+		s.conn = nil
 	}
 	return firstErr
 }
 
-// Enqueue publishes an arbitrary JobMessage to the configured RabbitMQ queue.
+// Enqueue publishes an arbitrary JobMessage to the configured RabbitMQ queue and awaits broker confirmation.
 func (s *RabbitMQSender) Enqueue(ctx context.Context, job JobMessage) error {
 	if job.ID == "" {
 		job.ID = uuid.NewString()
@@ -118,22 +147,45 @@ func (s *RabbitMQSender) Enqueue(ctx context.Context, job JobMessage) error {
 		return fmt.Errorf("marshal email job: %w", err)
 	}
 
+	pub := amqp.Publishing{
+		ContentType:  "application/json",
+		DeliveryMode: amqp.Persistent,
+		MessageId:    job.ID,
+		Timestamp:    job.CreatedAt,
+		Body:         body,
+	}
+
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.ch.PublishWithContext(
-		ctx,
-		"",          // default exchange
-		s.queueName, // routing key
-		false,       // mandatory
-		false,       // immediate
-		amqp.Publishing{
-			ContentType:  "application/json",
-			DeliveryMode: amqp.Persistent,
-			MessageId:    job.ID,
-			Timestamp:    job.CreatedAt,
-			Body:         body,
-		},
-	)
+	if s.closed {
+		return errors.New("email: rabbitmq sender is closed")
+	}
+	if s.conn == nil || s.conn.IsClosed() || s.ch == nil || s.ch.IsClosed() {
+		if err := s.connectLocked(); err != nil {
+			return fmt.Errorf("reconnect email rabbitmq: %w", err)
+		}
+	}
+
+	deferred, err := s.ch.PublishWithDeferredConfirmWithContext(ctx, "", s.queueName, false, false, pub)
+	if err != nil {
+		// Attempt one immediate reconnect if the channel/connection dropped mid-flight.
+		if reconnErr := s.connectLocked(); reconnErr == nil {
+			deferred, err = s.ch.PublishWithDeferredConfirmWithContext(ctx, "", s.queueName, false, false, pub)
+		}
+	}
+	if err != nil {
+		return fmt.Errorf("publish email job: %w", err)
+	}
+	if deferred != nil {
+		ack, waitErr := deferred.WaitContext(ctx)
+		if waitErr != nil {
+			return fmt.Errorf("wait email broker confirmation: %w", waitErr)
+		}
+		if !ack {
+			return errors.New("email: broker nacked published email job")
+		}
+	}
+	return nil
 }
 
 // SendVerificationEmail enqueues a verify_email job.

@@ -143,7 +143,8 @@ func (r *PostgresOutboxRepository) FetchPending(ctx context.Context, limit int, 
 			FOR UPDATE SKIP LOCKED
 		)
 		UPDATE outbox_events o
-		SET status = 'processing'
+		SET status = 'processing',
+		    processing_started_at = $1
 		FROM selected
 		WHERE o.id = selected.id
 		RETURNING o.id, o.event_type, o.aggregate_type, o.aggregate_id,
@@ -210,6 +211,7 @@ func (r *PostgresOutboxRepository) MarkPublished(ctx context.Context, id uuid.UU
 		UPDATE outbox_events
 		SET status = 'published',
 		    published_at = $2,
+		    processing_started_at = NULL,
 		    last_error = NULL,
 		    payload = (
 		        CASE
@@ -240,6 +242,7 @@ func (r *PostgresOutboxRepository) MarkFailed(ctx context.Context, id uuid.UUID,
 		    retry_count = retry_count + 1,
 		    last_error = $3,
 		    scheduled_at = $4,
+		    processing_started_at = NULL,
 		    payload = CASE
 		        WHEN $5 = true THEN (
 		            CASE
@@ -264,8 +267,9 @@ func (r *PostgresOutboxRepository) ReapStaleProcessing(ctx context.Context, olde
 	cutoff := time.Now().UTC().Add(-olderThan)
 	const reapSQL = `
 		UPDATE outbox_events
-		SET status = 'pending'
-		WHERE status = 'processing' AND scheduled_at <= $1;
+		SET status = 'pending',
+		    processing_started_at = NULL
+		WHERE status = 'processing' AND COALESCE(processing_started_at, scheduled_at) <= $1;
 	`
 	tag, err := r.pool.Exec(ctx, reapSQL, cutoff)
 	if err != nil {

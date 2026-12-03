@@ -118,3 +118,37 @@ func TestPostgresOutboxRepository_TokenRedactionAndPruning(t *testing.T) {
 		t.Fatalf("expected ev2 to remain in outbox_events, got count = %d", count)
 	}
 }
+
+func TestPostgresOutboxRepository_ReapUsesClaimLeaseNotScheduledAt(t *testing.T) {
+	pool := setupTestPool(t)
+	repo := repository.NewPostgresOutboxRepository(pool)
+	ctx := context.Background()
+
+	aged := time.Now().UTC().Add(-15 * time.Minute)
+	ev := &repository.OutboxEvent{
+		EventType:     repository.EventTypeEmailVerification,
+		AggregateType: "user",
+		AggregateID:   uuid.New(),
+		Payload:       map[string]any{"recipient": "aged@example.com"},
+		Status:        repository.OutboxStatusPending,
+		CreatedAt:     aged,
+		ScheduledAt:   aged,
+	}
+	if err := repo.RecordEvent(ctx, ev); err != nil {
+		t.Fatalf("RecordEvent: %v", err)
+	}
+
+	claimed, err := repo.FetchPending(ctx, 10, time.Now().UTC())
+	if err != nil || len(claimed) == 0 {
+		t.Fatalf("FetchPending: claimed=%d err=%v", len(claimed), err)
+	}
+
+	// Event has scheduled_at 15m ago, but was just claimed -> must NOT be reaped with 5m threshold.
+	reaped, err := repo.ReapStaleProcessing(ctx, 5*time.Minute)
+	if err != nil {
+		t.Fatalf("ReapStaleProcessing: %v", err)
+	}
+	if reaped != 0 {
+		t.Fatalf("expected 0 freshly claimed events reaped despite old scheduled_at, got %d", reaped)
+	}
+}

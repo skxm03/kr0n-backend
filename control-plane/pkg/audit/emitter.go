@@ -48,6 +48,7 @@ type EmitterConfig struct {
 	BufferSize       int
 	Workers          int
 	PublishTimeout   time.Duration
+	ShutdownTimeout  time.Duration
 	MaxRetries       int
 	RetryBackoff     time.Duration
 	Transport        Transport // optional override for unit testing
@@ -80,6 +81,9 @@ func (c *EmitterConfig) setDefaults() {
 	if c.PublishTimeout <= 0 {
 		c.PublishTimeout = 5 * time.Second
 	}
+	if c.ShutdownTimeout <= 0 {
+		c.ShutdownTimeout = 5 * time.Second
+	}
 	if c.MaxRetries < 0 {
 		c.MaxRetries = 3
 	}
@@ -91,13 +95,15 @@ func (c *EmitterConfig) setDefaults() {
 // RabbitMQEmitter is a thread-safe, resilient audit event producer with an asynchronous worker pool
 // and automatic reconnection on connection/channel drops.
 type RabbitMQEmitter struct {
-	cfg       EmitterConfig
-	transport Transport
-	queue     chan Event
-	wg        sync.WaitGroup
-	closed    atomic.Bool
-	closeOnce sync.Once
-	dropped   atomic.Uint64
+	cfg        EmitterConfig
+	transport  Transport
+	queue      chan Event
+	stopCtx    context.Context
+	stopCancel context.CancelFunc
+	wg         sync.WaitGroup
+	closed     atomic.Bool
+	closeOnce  sync.Once
+	dropped    atomic.Uint64
 }
 
 // NewRabbitMQEmitter initializes a new audit event emitter connected to the audit RabbitMQ broker.
@@ -109,17 +115,20 @@ func NewRabbitMQEmitter(cfg EmitterConfig) (*RabbitMQEmitter, error) {
 		if strings.TrimSpace(cfg.AMQPURL) == "" {
 			return nil, errors.New("audit: rabbitmq url is required")
 		}
-		rmqTransport, err := newAMQPTransport(cfg.AMQPURL, cfg.ExchangeName, cfg.QueueName)
+		rmqTransport, err := newAMQPTransport(cfg.AMQPURL, cfg.ExchangeName, cfg.QueueName, max(cfg.Workers*2, 4))
 		if err != nil {
 			return nil, err
 		}
 		transport = rmqTransport
 	}
 
+	stopCtx, stopCancel := context.WithCancel(context.Background())
 	e := &RabbitMQEmitter{
-		cfg:       cfg,
-		transport: transport,
-		queue:     make(chan Event, cfg.BufferSize),
+		cfg:        cfg,
+		transport:  transport,
+		queue:      make(chan Event, cfg.BufferSize),
+		stopCtx:    stopCtx,
+		stopCancel: stopCancel,
 	}
 
 	for i := 0; i < cfg.Workers; i++ {
@@ -133,6 +142,10 @@ func NewRabbitMQEmitter(cfg EmitterConfig) (*RabbitMQEmitter, error) {
 func (e *RabbitMQEmitter) worker() {
 	defer e.wg.Done()
 	for ev := range e.queue {
+		if e.stopCtx.Err() != nil {
+			e.recordDrop(ev, e.stopCtx.Err())
+			continue
+		}
 		e.publishWithRetry(ev)
 	}
 }
@@ -142,11 +155,23 @@ func (e *RabbitMQEmitter) publishWithRetry(ev Event) {
 	var lastErr error
 
 	for attempt := 0; attempt <= e.cfg.MaxRetries; attempt++ {
+		if e.stopCtx.Err() != nil {
+			lastErr = e.stopCtx.Err()
+			break
+		}
 		if attempt > 0 {
-			time.Sleep(backoff)
+			timer := time.NewTimer(backoff)
+			select {
+			case <-e.stopCtx.Done():
+				timer.Stop()
+				lastErr = e.stopCtx.Err()
+				e.recordDrop(ev, lastErr)
+				return
+			case <-timer.C:
+			}
 			backoff *= 2
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), e.cfg.PublishTimeout)
+		ctx, cancel := context.WithTimeout(e.stopCtx, e.cfg.PublishTimeout)
 		lastErr = e.publish(ctx, ev)
 		cancel()
 		if lastErr == nil {
@@ -154,11 +179,15 @@ func (e *RabbitMQEmitter) publishWithRetry(ev Event) {
 		}
 	}
 
+	e.recordDrop(ev, lastErr)
+}
+
+func (e *RabbitMQEmitter) recordDrop(ev Event, err error) {
 	count := e.dropped.Add(1)
 	log.Printf("[audit-emitter] async publish error after %d retries (service=%s action=%s id=%s total_dropped=%d): %v",
-		e.cfg.MaxRetries, ev.Service, ev.Action, ev.ID, count, lastErr)
+		e.cfg.MaxRetries, ev.Service, ev.Action, ev.ID, count, err)
 	if e.cfg.OnDrop != nil {
-		e.cfg.OnDrop(ev, lastErr)
+		e.cfg.OnDrop(ev, err)
 	}
 }
 
@@ -224,13 +253,29 @@ func (e *RabbitMQEmitter) publish(ctx context.Context, ev Event) error {
 	return e.transport.Publish(ctx, e.cfg.ExchangeName, routingKey, pub)
 }
 
-// Close stops accepting new events, drains all in-flight buffered events, and closes the transport.
+// Close stops accepting new events, drains buffered events up to ShutdownTimeout, and closes the transport.
 func (e *RabbitMQEmitter) Close() error {
 	var closeErr error
 	e.closeOnce.Do(func() {
 		e.closed.Store(true)
 		close(e.queue)
-		e.wg.Wait()
+
+		done := make(chan struct{})
+		go func() {
+			e.wg.Wait()
+			close(done)
+		}()
+
+		timer := time.NewTimer(e.cfg.ShutdownTimeout)
+		select {
+		case <-done:
+			timer.Stop()
+		case <-timer.C:
+			e.stopCancel()
+			<-done
+		}
+		e.stopCancel()
+
 		if e.transport != nil {
 			closeErr = e.transport.Close()
 		}
@@ -238,22 +283,27 @@ func (e *RabbitMQEmitter) Close() error {
 	return closeErr
 }
 
-// amqpTransport manages an AMQP connection and channel with automatic reconnect on publish failure.
+// amqpTransport manages a shared AMQP connection and a pool of confirm-mode channels so
+// concurrent workers and EmitSync publish and await broker confirmations without serializing.
 type amqpTransport struct {
 	mu           sync.Mutex
 	amqpURL      string
 	exchangeName string
 	queueName    string
 	conn         *amqp.Connection
-	ch           *amqp.Channel
+	chPool       chan *amqp.Channel
 	closed       bool
 }
 
-func newAMQPTransport(amqpURL, exchangeName, queueName string) (*amqpTransport, error) {
+func newAMQPTransport(amqpURL, exchangeName, queueName string, poolSize int) (*amqpTransport, error) {
+	if poolSize < 2 {
+		poolSize = 4
+	}
 	t := &amqpTransport{
 		amqpURL:      amqpURL,
 		exchangeName: exchangeName,
 		queueName:    queueName,
+		chPool:       make(chan *amqp.Channel, poolSize),
 	}
 	if err := t.connectLocked(); err != nil {
 		return nil, err
@@ -261,11 +311,21 @@ func newAMQPTransport(amqpURL, exchangeName, queueName string) (*amqpTransport, 
 	return t, nil
 }
 
-func (t *amqpTransport) connectLocked() error {
-	if t.ch != nil {
-		_ = t.ch.Close()
-		t.ch = nil
+func (t *amqpTransport) drainPoolLocked() {
+	for {
+		select {
+		case ch := <-t.chPool:
+			if ch != nil {
+				_ = ch.Close()
+			}
+		default:
+			return
+		}
 	}
+}
+
+func (t *amqpTransport) connectLocked() error {
+	t.drainPoolLocked()
 	if t.conn != nil {
 		_ = t.conn.Close()
 		t.conn = nil
@@ -275,12 +335,11 @@ func (t *amqpTransport) connectLocked() error {
 	if err != nil {
 		return fmt.Errorf("dial audit rabbitmq: %w", err)
 	}
-	ch, err := conn.Channel()
+	ch, err := openConfirmChannel(conn)
 	if err != nil {
 		_ = conn.Close()
-		return fmt.Errorf("open audit rabbitmq channel: %w", err)
+		return err
 	}
-	_ = ch.Confirm(false)
 	if err := DeclareTopology(ch, t.exchangeName, t.queueName); err != nil {
 		_ = ch.Close()
 		_ = conn.Close()
@@ -288,43 +347,110 @@ func (t *amqpTransport) connectLocked() error {
 	}
 
 	t.conn = conn
-	t.ch = ch
+	select {
+	case t.chPool <- ch:
+	default:
+		_ = ch.Close()
+	}
 	return nil
 }
 
-func (t *amqpTransport) Publish(ctx context.Context, exchange, routingKey string, msg amqp.Publishing) error {
+func openConfirmChannel(conn *amqp.Connection) (*amqp.Channel, error) {
+	ch, err := conn.Channel()
+	if err != nil {
+		return nil, fmt.Errorf("open audit rabbitmq channel: %w", err)
+	}
+	if err := ch.Confirm(false); err != nil {
+		_ = ch.Close()
+		return nil, fmt.Errorf("enable confirm mode on audit channel: %w", err)
+	}
+	return ch, nil
+}
+
+func (t *amqpTransport) acquireChannel() (*amqp.Channel, error) {
+	// Fast path: reuse a healthy pooled channel without blocking on reconnect mutex.
+	for {
+		select {
+		case ch := <-t.chPool:
+			if ch != nil && !ch.IsClosed() {
+				return ch, nil
+			}
+		default:
+			goto openNew
+		}
+	}
+
+openNew:
 	t.mu.Lock()
 	defer t.mu.Unlock()
-
 	if t.closed {
-		return ErrEmitterClosed
+		return nil, ErrEmitterClosed
 	}
-
-	if t.conn == nil || t.conn.IsClosed() || t.ch == nil || t.ch.IsClosed() {
+	if t.conn == nil || t.conn.IsClosed() {
 		if err := t.connectLocked(); err != nil {
-			return fmt.Errorf("reconnect audit rabbitmq: %w", err)
+			return nil, fmt.Errorf("reconnect audit rabbitmq: %w", err)
+		}
+	}
+	return openConfirmChannel(t.conn)
+}
+
+func (t *amqpTransport) releaseChannel(ch *amqp.Channel) {
+	if ch == nil || ch.IsClosed() {
+		return
+	}
+	t.mu.Lock()
+	closed := t.closed
+	t.mu.Unlock()
+	if closed {
+		_ = ch.Close()
+		return
+	}
+	select {
+	case t.chPool <- ch:
+	default:
+		_ = ch.Close()
+	}
+}
+
+func (t *amqpTransport) Publish(ctx context.Context, exchange, routingKey string, msg amqp.Publishing) error {
+	ch, err := t.acquireChannel()
+	if err != nil {
+		return err
+	}
+
+	deferred, err := ch.PublishWithDeferredConfirmWithContext(ctx, exchange, routingKey, false, false, msg)
+	if err != nil {
+		_ = ch.Close()
+		// Attempt one immediate reconnect in case the channel/connection dropped mid-flight.
+		t.mu.Lock()
+		reconnErr := t.connectLocked()
+		t.mu.Unlock()
+		if reconnErr != nil {
+			return fmt.Errorf("publish audit event to %s (%s): %w", exchange, routingKey, err)
+		}
+		ch, err = t.acquireChannel()
+		if err != nil {
+			return fmt.Errorf("publish audit event to %s (%s): %w", exchange, routingKey, err)
+		}
+		deferred, err = ch.PublishWithDeferredConfirmWithContext(ctx, exchange, routingKey, false, false, msg)
+		if err != nil {
+			_ = ch.Close()
+			return fmt.Errorf("publish audit event to %s (%s): %w", exchange, routingKey, err)
 		}
 	}
 
-	deferred, err := t.ch.PublishWithDeferredConfirmWithContext(ctx, exchange, routingKey, false, false, msg)
-	if err != nil {
-		// Attempt one immediate reconnect in case the channel was closed mid-flight.
-		if reconnErr := t.connectLocked(); reconnErr == nil {
-			deferred, err = t.ch.PublishWithDeferredConfirmWithContext(ctx, exchange, routingKey, false, false, msg)
-		}
-	}
-	if err != nil {
-		return fmt.Errorf("publish audit event to %s (%s): %w", exchange, routingKey, err)
-	}
 	if deferred != nil {
 		ack, waitErr := deferred.WaitContext(ctx)
 		if waitErr != nil {
+			_ = ch.Close()
 			return fmt.Errorf("wait broker confirmation for %s (%s): %w", exchange, routingKey, waitErr)
 		}
 		if !ack {
+			t.releaseChannel(ch)
 			return fmt.Errorf("broker nacked audit event to %s (%s)", exchange, routingKey)
 		}
 	}
+	t.releaseChannel(ch)
 	return nil
 }
 
@@ -332,20 +458,13 @@ func (t *amqpTransport) Close() error {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.closed = true
-	var firstErr error
-	if t.ch != nil {
-		if err := t.ch.Close(); err != nil {
-			firstErr = err
-		}
-		t.ch = nil
-	}
+	t.drainPoolLocked()
 	if t.conn != nil {
-		if err := t.conn.Close(); err != nil && firstErr == nil {
-			firstErr = err
-		}
+		err := t.conn.Close()
 		t.conn = nil
+		return err
 	}
-	return firstErr
+	return nil
 }
 
 // MemoryEmitter records emitted events in memory for unit tests.

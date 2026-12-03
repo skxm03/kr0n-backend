@@ -3,12 +3,15 @@ package sinks
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/skxm03/kr0n-backend/control-plane/internal/audit"
 	pkgAudit "github.com/skxm03/kr0n-backend/control-plane/pkg/audit"
 )
 
@@ -87,13 +90,46 @@ func (s *PostgresSink) WriteBatch(ctx context.Context, events []pkgAudit.Event) 
 	br := s.pool.SendBatch(ctx, batch)
 	defer br.Close()
 
+	var (
+		permErrs  map[int]error
+		transErrs map[int]error
+	)
+
 	for i := 0; i < len(events); i++ {
 		if _, err := br.Exec(); err != nil {
-			return fmt.Errorf("postgres sink batch exec (index=%d id=%s): %w", i, events[i].ID, err)
+			wrapped := fmt.Errorf("postgres sink batch exec (index=%d id=%s): %w", i, events[i].ID, err)
+			if isPermanentPGError(err) {
+				if permErrs == nil {
+					permErrs = make(map[int]error)
+				}
+				permErrs[i] = wrapped
+			} else {
+				if transErrs == nil {
+					transErrs = make(map[int]error)
+				}
+				transErrs[i] = wrapped
+			}
+		}
+	}
+
+	if len(permErrs) > 0 || len(transErrs) > 0 {
+		return &audit.BatchWriteError{
+			Permanent: permErrs,
+			Transient: transErrs,
 		}
 	}
 
 	return nil
+}
+
+func isPermanentPGError(err error) bool {
+	var pgErr *pgconn.PgError
+	if !errors.As(err, &pgErr) || len(pgErr.Code) < 2 {
+		return false
+	}
+	// Class 22 (Data Exception: e.g. 22P02 invalid syntax) and Class 23 (Integrity Constraint Violation: e.g. 23503 FK, 23514 check, 23502 not_null)
+	class := pgErr.Code[:2]
+	return class == "22" || class == "23"
 }
 
 func (s *PostgresSink) Close() error {

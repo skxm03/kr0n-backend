@@ -325,8 +325,8 @@ func TestModularMigrationVersions(t *testing.T) {
 	if err != nil {
 		t.Fatalf("authmigrations: %v", err)
 	}
-	if authVer != 5 {
-		t.Errorf("expected auth latest migration version 5, got %d", authVer)
+	if authVer != 7 {
+		t.Errorf("expected auth latest migration version 7, got %d", authVer)
 	}
 
 	smVer, err := database.LatestMigrationVersion(smmigrations.FS)

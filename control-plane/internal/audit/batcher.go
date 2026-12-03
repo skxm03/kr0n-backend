@@ -3,6 +3,7 @@ package audit
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log"
 	"time"
 
@@ -117,25 +118,93 @@ func (bp *BatchProcessor) ProcessBatch(ctx context.Context, batch []amqp.Deliver
 		return
 	}
 
-	if err := bp.writeWithRetry(ctx, validEvents); err != nil {
-		log.Printf("[audit-worker] sink pipeline (%s) failed after %d retries for batch of %d events (routed to dlq): %v",
-			bp.sink.Name(), bp.cfg.MaxRetries, len(validEvents), err)
+	if bp.sink == nil {
 		for i := range validDeliveries {
-			_ = validDeliveries[i].Nack(false, false)
+			_ = validDeliveries[i].Ack(false)
 		}
 		return
 	}
 
-	for i := range validDeliveries {
-		_ = validDeliveries[i].Ack(false)
-	}
-}
+	pendingEvents := validEvents
+	pendingDeliveries := validDeliveries
 
-func (bp *BatchProcessor) writeWithRetry(ctx context.Context, events []pkgAudit.Event) error {
-	if bp.sink == nil {
-		return nil
+	maxRetries := bp.cfg.MaxRetries
+	if maxRetries < 0 {
+		maxRetries = 3
 	}
-	return amqpbatch.Retry(ctx, bp.cfg.MaxRetries, bp.cfg.RetryBackoff, func(rctx context.Context) error {
-		return bp.sink.WriteBatch(rctx, events)
-	})
+	baseBackoff := bp.cfg.RetryBackoff
+	if baseBackoff <= 0 {
+		baseBackoff = 100 * time.Millisecond
+	}
+
+	var lastErr error
+	for attempt := 0; attempt <= maxRetries && len(pendingEvents) > 0; attempt++ {
+		if ctx.Err() != nil {
+			lastErr = ctx.Err()
+			break
+		}
+		if attempt > 0 {
+			shift := min(attempt-1, 10)
+			timer := time.NewTimer(baseBackoff * (1 << shift))
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				lastErr = ctx.Err()
+				goto finalize
+			case <-timer.C:
+			}
+		}
+
+		err := bp.sink.WriteBatch(ctx, pendingEvents)
+		if err == nil {
+			for i := range pendingDeliveries {
+				_ = pendingDeliveries[i].Ack(false)
+			}
+			return
+		}
+		lastErr = err
+
+		var batchErr *BatchWriteError
+		if errors.As(err, &batchErr) {
+			nextEvents := make([]pkgAudit.Event, 0, len(batchErr.Transient))
+			nextDeliveries := make([]amqp.Delivery, 0, len(batchErr.Transient))
+
+			for i := range pendingEvents {
+				if pErr, isPerm := batchErr.Permanent[i]; isPerm {
+					log.Printf("[audit-worker] permanent sink error for event %q (routed to dlq): %v", pendingEvents[i].ID, pErr)
+					_ = pendingDeliveries[i].Nack(false, false)
+				} else if _, isTrans := batchErr.Transient[i]; isTrans {
+					nextEvents = append(nextEvents, pendingEvents[i])
+					nextDeliveries = append(nextDeliveries, pendingDeliveries[i])
+				} else {
+					_ = pendingDeliveries[i].Ack(false)
+				}
+			}
+
+			pendingEvents = nextEvents
+			pendingDeliveries = nextDeliveries
+			if len(pendingEvents) == 0 {
+				return
+			}
+		}
+	}
+
+finalize:
+	if len(pendingDeliveries) == 0 {
+		return
+	}
+
+	if ctx.Err() != nil || errors.Is(lastErr, context.Canceled) || errors.Is(lastErr, context.DeadlineExceeded) {
+		log.Printf("[audit-worker] context canceled/timed out flushing %d events (requeued): %v", len(pendingDeliveries), lastErr)
+		for i := range pendingDeliveries {
+			_ = pendingDeliveries[i].Nack(false, true)
+		}
+		return
+	}
+
+	log.Printf("[audit-worker] sink pipeline (%s) failed after %d retries for %d events (routed to dlq): %v",
+		bp.sink.Name(), maxRetries, len(pendingDeliveries), lastErr)
+	for i := range pendingDeliveries {
+		_ = pendingDeliveries[i].Nack(false, false)
+	}
 }
