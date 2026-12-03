@@ -16,8 +16,10 @@ type Config struct {
 	GRPCAddr             string   `env:"SERVICEMANAGER_GRPC_ADDR" envDefault:"127.0.0.1:50053"`
 	AuthGRPCAddr         string   `env:"AUTH_GRPC_ADDR" envDefault:"127.0.0.1:50051"`
 	AuthGRPCServerName   string   `env:"AUTH_GRPC_SERVER_NAME" envDefault:"auth.internal"`
-	GitHubGRPCAddr       string   `env:"GITHUB_GRPC_ADDR" envDefault:"127.0.0.1:50052"`
-	GitHubGRPCServerName string   `env:"GITHUB_GRPC_SERVER_NAME" envDefault:"github.internal"`
+	GitHubGRPCAddr        string   `env:"GITHUB_GRPC_ADDR" envDefault:"127.0.0.1:50052"`
+	GitHubGRPCServerName  string   `env:"GITHUB_GRPC_SERVER_NAME" envDefault:"github.internal"`
+	SecretsGRPCAddr       string   `env:"SECRETS_GRPC_ADDR" envDefault:"127.0.0.1:50054"`
+	SecretsGRPCServerName string   `env:"SECRETS_GRPC_SERVER_NAME" envDefault:"secrets.internal"`
 	AuditRabbitMQURL     string   `env:"AUDIT_RABBITMQ_URL"`
 	AuditExchangeName    string   `env:"AUDIT_EXCHANGE_NAME" envDefault:"audit.events"`
 	TLSCertFile          string   `env:"SERVICEMANAGER_GRPC_TLS_CERT_FILE"`

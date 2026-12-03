@@ -6,19 +6,24 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/google/uuid"
 )
 
-// KeyManager wraps and unwraps per-project Data Encryption Keys (DEKs) using the Master Key Encryption Key (KEK),
-// as well as encrypting and decrypting individual secret values with Associated Authenticated Data (AAD).
+// ErrUnknownKEKVersion indicates a DEK was wrapped with a KEK version not loaded in KeyManager.
+var ErrUnknownKEKVersion = errors.New("unknown master KEK version")
+
+// KeyManager wraps and unwraps per-project Data Encryption Keys (DEKs) using a versioned
+// keyring of Master Key Encryption Keys (KEKs), as well as encrypting and decrypting
+// individual secret values with Associated Authenticated Data (AAD).
 type KeyManager struct {
-	masterKEK  []byte
+	keks       map[int][]byte
 	kekVersion int
 }
 
-// NewKeyManager constructs a KeyManager from a raw 32-byte master KEK and version number.
+// NewKeyManager constructs a KeyManager from a raw 32-byte active master KEK and version number.
 func NewKeyManager(masterKEK []byte, version int) (*KeyManager, error) {
 	if len(masterKEK) != AES256KeySize {
 		return nil, ErrInvalidKeySize
@@ -29,14 +34,12 @@ func NewKeyManager(masterKEK []byte, version int) (*KeyManager, error) {
 	cp := make([]byte, AES256KeySize)
 	copy(cp, masterKEK)
 	return &KeyManager{
-		masterKEK:  cp,
+		keks:       map[int][]byte{version: cp},
 		kekVersion: version,
 	}, nil
 }
 
-// NewKeyManagerFromPath loads a 64-character hex-encoded 32-byte Master KEK from disk.
-// If path is relative and not found in the current working directory, it also checks `../<path>`.
-func NewKeyManagerFromPath(path string, version int) (*KeyManager, error) {
+func readHexKEKFile(path string) ([]byte, error) {
 	trimmedPath := strings.TrimSpace(path)
 	if trimmedPath == "" {
 		return nil, errors.New("master KEK path is empty")
@@ -61,8 +64,74 @@ func NewKeyManagerFromPath(path string, version int) (*KeyManager, error) {
 	if len(key) != AES256KeySize {
 		return nil, fmt.Errorf("master KEK must be exactly %d bytes (64 hex characters), got %d bytes", AES256KeySize, len(key))
 	}
+	return key, nil
+}
 
+// NewKeyManagerFromPath loads a 64-character hex-encoded 32-byte Master KEK from disk.
+// If path is relative and not found in the current working directory, it also checks `../<path>`.
+func NewKeyManagerFromPath(path string, version int) (*KeyManager, error) {
+	key, err := readHexKEKFile(path)
+	if err != nil {
+		return nil, err
+	}
 	return NewKeyManager(key, version)
+}
+
+// RegisterKEK adds an additional (e.g. rotated/previous) 32-byte KEK version to the keyring
+// so DEKs wrapped under older KEK versions can still be unwrapped after rotation.
+func (km *KeyManager) RegisterKEK(version int, rawKey []byte) error {
+	if km == nil {
+		return ErrInvalidKeySize
+	}
+	if version <= 0 {
+		return fmt.Errorf("kek version must be positive, got %d", version)
+	}
+	if len(rawKey) != AES256KeySize {
+		return ErrInvalidKeySize
+	}
+	if km.keks == nil {
+		km.keks = make(map[int][]byte)
+	}
+	cp := make([]byte, AES256KeySize)
+	copy(cp, rawKey)
+	km.keks[version] = cp
+	return nil
+}
+
+// RegisterKEKFromPath loads a hex-encoded 32-byte KEK from disk and registers it under version.
+func (km *KeyManager) RegisterKEKFromPath(version int, path string) error {
+	key, err := readHexKEKFile(path)
+	if err != nil {
+		return err
+	}
+	return km.RegisterKEK(version, key)
+}
+
+// LoadPreviousKEKs parses a comma-separated list of "<version>:<path>" entries
+// (e.g. "1:keys/kr0n-kek-v1.key,2:keys/kr0n-kek-v2.key") and registers them in the keyring.
+func (km *KeyManager) LoadPreviousKEKs(spec string) error {
+	trimmed := strings.TrimSpace(spec)
+	if trimmed == "" {
+		return nil
+	}
+	for _, entry := range strings.Split(trimmed, ",") {
+		entry = strings.TrimSpace(entry)
+		if entry == "" {
+			continue
+		}
+		verStr, path, ok := strings.Cut(entry, ":")
+		if !ok || strings.TrimSpace(verStr) == "" || strings.TrimSpace(path) == "" {
+			return fmt.Errorf("invalid previous KEK entry %q (expected version:path)", entry)
+		}
+		ver, err := strconv.Atoi(strings.TrimSpace(verStr))
+		if err != nil || ver <= 0 {
+			return fmt.Errorf("invalid previous KEK version %q: %w", verStr, err)
+		}
+		if err := km.RegisterKEKFromPath(ver, strings.TrimSpace(path)); err != nil {
+			return fmt.Errorf("load previous KEK v%d: %w", ver, err)
+		}
+	}
+	return nil
 }
 
 // KEKVersion returns the active Master KEK version number.
@@ -83,23 +152,43 @@ func SecretAAD(projectID uuid.UUID, environment, secretKey string) []byte {
 	return []byte(projectID.String() + ":" + environment + ":" + secretKey)
 }
 
-// WrapDEK encrypts a 32-byte project DEK using the Master KEK and project-bound AAD.
+// WrapDEK encrypts a 32-byte project DEK using the active Master KEK and project-bound AAD.
 func (km *KeyManager) WrapDEK(projectID uuid.UUID, dek []byte) (encryptedDEK, nonce []byte, err error) {
-	if km == nil || len(km.masterKEK) != AES256KeySize {
+	if km == nil {
+		return nil, nil, ErrInvalidKeySize
+	}
+	activeKEK := km.keks[km.KEKVersion()]
+	if len(activeKEK) != AES256KeySize {
 		return nil, nil, ErrInvalidKeySize
 	}
 	if len(dek) != AES256KeySize {
 		return nil, nil, ErrInvalidKeySize
 	}
-	return EncryptGCM(km.masterKEK, dek, DEKAAD(projectID))
+	return EncryptGCM(activeKEK, dek, DEKAAD(projectID))
 }
 
-// UnwrapDEK decrypts and authenticates a project DEK using the Master KEK and project-bound AAD.
+// UnwrapDEK decrypts and authenticates a project DEK using the active Master KEK and project-bound AAD.
 func (km *KeyManager) UnwrapDEK(projectID uuid.UUID, encryptedDEK, nonce []byte) ([]byte, error) {
-	if km == nil || len(km.masterKEK) != AES256KeySize {
+	if km == nil {
 		return nil, ErrInvalidKeySize
 	}
-	return DecryptGCM(km.masterKEK, encryptedDEK, nonce, DEKAAD(projectID))
+	return km.UnwrapDEKWithVersion(projectID, km.KEKVersion(), encryptedDEK, nonce)
+}
+
+// UnwrapDEKWithVersion decrypts and authenticates a project DEK using the KEK registered
+// under kekVersion (falling back to the active version if kekVersion <= 0).
+func (km *KeyManager) UnwrapDEKWithVersion(projectID uuid.UUID, kekVersion int, encryptedDEK, nonce []byte) ([]byte, error) {
+	if km == nil {
+		return nil, ErrInvalidKeySize
+	}
+	if kekVersion <= 0 {
+		kekVersion = km.KEKVersion()
+	}
+	kek, ok := km.keks[kekVersion]
+	if !ok || len(kek) != AES256KeySize {
+		return nil, fmt.Errorf("%w: v%d", ErrUnknownKEKVersion, kekVersion)
+	}
+	return DecryptGCM(kek, encryptedDEK, nonce, DEKAAD(projectID))
 }
 
 // EncryptSecret encrypts a secret plaintext value using a 32-byte project DEK and AAD bound to (projectID, environment, secretKey).

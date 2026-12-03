@@ -2,15 +2,50 @@ package service
 
 import (
 	"context"
+	"log"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
 
+	secretsv1 "github.com/skxm03/kr0n-backend/control-plane/gen/secrets/v1"
 	"github.com/skxm03/kr0n-backend/control-plane/internal/servicemanager/domain"
 	"github.com/skxm03/kr0n-backend/control-plane/internal/servicemanager/repository"
 	"github.com/skxm03/kr0n-backend/control-plane/pkg/authz"
 )
+
+// SecretsPurger removes encrypted project secrets when a project is deleted.
+type SecretsPurger interface {
+	PurgeProjectSecrets(ctx context.Context, projectID uuid.UUID) error
+}
+
+// SecretsClientPurger calls SecretsInternalService.PurgeProjectSecrets over gRPC.
+type SecretsClientPurger struct {
+	client secretsv1.SecretsInternalServiceClient
+}
+
+// NewSecretsClientPurger wraps a SecretsInternalServiceClient as a SecretsPurger.
+func NewSecretsClientPurger(client secretsv1.SecretsInternalServiceClient) *SecretsClientPurger {
+	return &SecretsClientPurger{client: client}
+}
+
+// PurgeProjectSecrets invokes SecretsInternalService.PurgeProjectSecrets.
+func (p *SecretsClientPurger) PurgeProjectSecrets(ctx context.Context, projectID uuid.UUID) error {
+	if p == nil || p.client == nil {
+		return nil
+	}
+	_, err := p.client.PurgeProjectSecrets(ctx, &secretsv1.PurgeProjectSecretsRequest{
+		ProjectId: projectID.String(),
+	})
+	return err
+}
+
+// WithSecretsPurger configures an optional SecretsPurger invoked on DeleteProject.
+func WithSecretsPurger(purger SecretsPurger) Option {
+	return func(s *ProjectService) {
+		s.secretsPurger = purger
+	}
+}
 
 // CreateProjectParams holds input fields for creating a new project and its build settings.
 type CreateProjectParams struct {
@@ -62,6 +97,7 @@ type ProjectService struct {
 	repo                 repository.ProjectRepository
 	authorizer           Authorizer
 	installationVerifier InstallationVerifier
+	secretsPurger        SecretsPurger
 }
 
 // NewProjectService creates a new ProjectService.
@@ -150,11 +186,13 @@ func (s *ProjectService) CreateProject(ctx context.Context, p domain.Principal, 
 
 	presetID := strings.ToLower(strings.TrimSpace(params.ApplicationPreset))
 	if presetID == "" {
-		presetID = "auto"
+		presetID = "other"
 	}
-	if _, ok := domain.LookupPreset(presetID); !ok {
+	preset, ok := domain.LookupPreset(presetID)
+	if !ok {
 		return nil, domain.ErrInvalidPreset
 	}
+	presetID = preset.ID
 
 	var repoIDPtr *int64
 	if params.RepoID > 0 {
@@ -230,69 +268,58 @@ func (s *ProjectService) ListProjects(ctx context.Context, p domain.Principal, o
 
 // UpdateProject updates a project's metadata, branch, root directory, or preset if the caller holds `project:update`,
 // enforcing optional optimistic concurrency (`expected_revision`) and incrementing `revision`.
+// Partial fields are applied directly inside the repository's FOR UPDATE transaction so concurrent
+// disjoint updates cannot overwrite each other when expected_revision == 0.
 func (s *ProjectService) UpdateProject(ctx context.Context, p domain.Principal, params UpdateProjectParams) (*domain.Project, error) {
 	if err := s.require(ctx, p, params.OrganizationID, "project:update"); err != nil {
 		return nil, err
 	}
 
-	existing, err := s.repo.GetProject(ctx, params.OrganizationID, params.ProjectID)
-	if err != nil {
-		return nil, err
-	}
-	if params.ExpectedRevision > 0 && existing.Revision != params.ExpectedRevision {
-		return nil, domain.ErrRevisionConflict
-	}
-
-	name := strings.TrimSpace(params.Name)
-	if name == "" {
-		name = existing.Name
-	}
-	if len(name) < 1 || len(name) > 100 {
-		return nil, domain.ErrInvalidProject
+	mut := repository.UpdateProjectMutation{
+		OrganizationID:   params.OrganizationID,
+		ProjectID:        params.ProjectID,
+		ExpectedRevision: params.ExpectedRevision,
+		UpdatedAt:        time.Now().UTC(),
 	}
 
-	desc := existing.Description
+	if name := strings.TrimSpace(params.Name); name != "" {
+		if len(name) > 100 {
+			return nil, domain.ErrInvalidProject
+		}
+		mut.Name = &name
+	}
+
 	if params.Description != nil {
-		desc = strings.TrimSpace(*params.Description)
+		desc := strings.TrimSpace(*params.Description)
 		if len(desc) > 500 {
 			return nil, domain.ErrInvalidProject
 		}
+		mut.Description = &desc
 	}
 
-	branch := strings.TrimSpace(params.ProductionBranch)
-	if branch == "" {
-		branch = existing.ProductionBranch
+	if branch := strings.TrimSpace(params.ProductionBranch); branch != "" {
+		mut.ProductionBranch = &branch
 	}
 
-	rootDir := existing.RootDirectory
 	if strings.TrimSpace(params.RootDirectory) != "" {
 		normalized, err := domain.NormalizeRootDirectory(params.RootDirectory)
 		if err != nil {
 			return nil, err
 		}
-		rootDir = normalized
+		mut.RootDirectory = &normalized
 	}
 
-	presetID := existing.ApplicationPreset
 	if strings.TrimSpace(params.ApplicationPreset) != "" {
 		candidate := strings.ToLower(strings.TrimSpace(params.ApplicationPreset))
-		if _, ok := domain.LookupPreset(candidate); !ok {
+		preset, ok := domain.LookupPreset(candidate)
+		if !ok {
 			return nil, domain.ErrInvalidPreset
 		}
-		presetID = candidate
+		canonicalID := preset.ID
+		mut.ApplicationPreset = &canonicalID
 	}
 
-	return s.repo.UpdateProject(ctx, repository.UpdateProjectMutation{
-		OrganizationID:    params.OrganizationID,
-		ProjectID:         params.ProjectID,
-		Name:              name,
-		Description:       desc,
-		ProductionBranch:  branch,
-		RootDirectory:     rootDir,
-		ApplicationPreset: presetID,
-		ExpectedRevision:  params.ExpectedRevision,
-		UpdatedAt:         time.Now().UTC(),
-	})
+	return s.repo.UpdateProject(ctx, mut)
 }
 
 // UpdateProjectBuildSettings updates a project's toggleable build settings and increments `revision` if caller holds `project:update`.
@@ -325,10 +352,29 @@ func (s *ProjectService) UpdateProjectBuildSettings(
 
 // DeleteProject deletes a project if the caller holds `project:delete`.
 func (s *ProjectService) DeleteProject(ctx context.Context, p domain.Principal, orgID, projectID uuid.UUID) error {
+	_, err := s.DeleteProjectWithSlug(ctx, p, orgID, projectID)
+	return err
+}
+
+// DeleteProjectWithSlug deletes a project, triggers best-effort secret purging in the secrets service,
+// and returns the deleted project's slug for audit logging.
+func (s *ProjectService) DeleteProjectWithSlug(ctx context.Context, p domain.Principal, orgID, projectID uuid.UUID) (string, error) {
 	if err := s.require(ctx, p, orgID, "project:delete"); err != nil {
-		return err
+		return "", err
 	}
-	return s.repo.DeleteProject(ctx, orgID, projectID)
+	var slug string
+	if existing, err := s.repo.GetProject(ctx, orgID, projectID); err == nil && existing != nil {
+		slug = existing.Slug
+	}
+	if err := s.repo.DeleteProject(ctx, orgID, projectID); err != nil {
+		return "", err
+	}
+	if s.secretsPurger != nil {
+		if err := s.secretsPurger.PurgeProjectSecrets(ctx, projectID); err != nil {
+			log.Printf("servicemanager: best-effort secrets purge failed for deleted project %s: %v", projectID, err)
+		}
+	}
+	return slug, nil
 }
 
 // VerifyProject checks whether projectID belongs to orgID (internal service-to-service check).

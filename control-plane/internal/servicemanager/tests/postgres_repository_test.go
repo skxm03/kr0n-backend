@@ -11,6 +11,7 @@ import (
 
 	authv1 "github.com/skxm03/kr0n-backend/control-plane/gen/auth/v1"
 	servicemanagerv1 "github.com/skxm03/kr0n-backend/control-plane/gen/servicemanager/v1"
+	"github.com/skxm03/kr0n-backend/control-plane/internal/servicemanager/domain"
 	"github.com/skxm03/kr0n-backend/control-plane/internal/servicemanager/handlers"
 	"github.com/skxm03/kr0n-backend/control-plane/internal/servicemanager/repository"
 	"github.com/skxm03/kr0n-backend/control-plane/internal/servicemanager/service"
@@ -108,8 +109,8 @@ func TestServiceManager_EndToEndWithPostgresAndAudit(t *testing.T) {
 
 	// 1. ListApplicationPresets returns Railpack catalog
 	presetsResp, err := srv.ListApplicationPresets(ctx, &servicemanagerv1.ListApplicationPresetsRequest{})
-	if err != nil || len(presetsResp.GetPresets()) < 15 {
-		t.Fatalf("ListApplicationPresets: err=%v count=%d", err, len(presetsResp.GetPresets()))
+	if err != nil || len(presetsResp.GetPresets()) != len(domain.ListPresets()) {
+		t.Fatalf("ListApplicationPresets: err=%v count=%d want=%d", err, len(presetsResp.GetPresets()), len(domain.ListPresets()))
 	}
 
 	// 2. Member without project:create is denied CreateProject

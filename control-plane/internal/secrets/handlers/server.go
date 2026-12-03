@@ -37,19 +37,49 @@ func WithServiceAuthConfig(cfg grpcauth.ServiceAuthConfig) Option {
 	}
 }
 
+// WithInternalAllowedClients restricts ResolveProjectSecrets to specific mTLS peer identities (default: kr0n-runner, runner).
+func WithInternalAllowedClients(clients []string) Option {
+	return func(s *Server) {
+		s.internalAllowedClients = normalizeClientSet(clients)
+	}
+}
+
+// WithPurgeAllowedClients restricts PurgeProjectSecrets to specific mTLS peer identities (default: servicemanager, kr0n-servicemanager).
+func WithPurgeAllowedClients(clients []string) Option {
+	return func(s *Server) {
+		s.purgeAllowedClients = normalizeClientSet(clients)
+	}
+}
+
+func normalizeClientSet(clients []string) map[string]struct{} {
+	out := make(map[string]struct{}, len(clients))
+	for _, c := range clients {
+		if trimmed := strings.ToLower(strings.TrimSpace(c)); trimmed != "" {
+			out[trimmed] = struct{}{}
+		}
+	}
+	return out
+}
+
 // Server implements both secretsv1.SecretsServiceServer (public write-only API)
 // and secretsv1.SecretsInternalServiceServer (restricted internal decryption for build/deploy runners).
 type Server struct {
 	secretsv1.UnimplementedSecretsServiceServer
 	secretsv1.UnimplementedSecretsInternalServiceServer
-	secretsService *service.SecretsService
-	auditEmitter   pkgAudit.Emitter
-	serviceAuth    grpcauth.ServiceAuthConfig
+	secretsService         *service.SecretsService
+	auditEmitter           pkgAudit.Emitter
+	serviceAuth            grpcauth.ServiceAuthConfig
+	internalAllowedClients map[string]struct{}
+	purgeAllowedClients    map[string]struct{}
 }
 
 // NewServer creates a new Secrets gRPC server.
 func NewServer(secretsService *service.SecretsService, opts ...Option) *Server {
-	s := &Server{secretsService: secretsService}
+	s := &Server{
+		secretsService:         secretsService,
+		internalAllowedClients: normalizeClientSet([]string{"kr0n-runner", "runner"}),
+		purgeAllowedClients:    normalizeClientSet([]string{"servicemanager", "kr0n-servicemanager"}),
+	}
 	for _, opt := range opts {
 		if opt != nil {
 			opt(s)
@@ -175,8 +205,9 @@ func (s *Server) ResolveProjectSecrets(
 	ctx context.Context,
 	req *secretsv1.ResolveProjectSecretsRequest,
 ) (*secretsv1.ResolveProjectSecretsResponse, error) {
-	if s.serviceAuth.Enabled && !grpcauth.IsTrustedService(ctx) {
-		return nil, status.Error(codes.Unauthenticated, "trusted service authentication required")
+	peer, err := s.requireInternalPeer(ctx, s.internalAllowedClients)
+	if err != nil {
+		return nil, err
 	}
 	if s.secretsService == nil {
 		return nil, status.Error(codes.Unimplemented, "secrets service not configured")
@@ -189,9 +220,85 @@ func (s *Server) ResolveProjectSecrets(
 	if err != nil {
 		return nil, mapDomainError(err)
 	}
+
+	normEnv, _ := domain.NormalizeEnvironment(req.GetEnvironment())
+	s.emitSystemAudit(ctx, peer, projectID, pkgAudit.ActionProjectSecretsResolved, map[string]any{
+		"environment":  normEnv,
+		"secret_count": len(secretsMap),
+	})
+
 	return &secretsv1.ResolveProjectSecretsResponse{
 		Secrets: secretsMap,
 	}, nil
+}
+
+// PurgeProjectSecrets permanently removes all project keys and encrypted env vars when a project is deleted.
+func (s *Server) PurgeProjectSecrets(
+	ctx context.Context,
+	req *secretsv1.PurgeProjectSecretsRequest,
+) (*secretsv1.PurgeProjectSecretsResponse, error) {
+	peer, err := s.requireInternalPeer(ctx, s.purgeAllowedClients)
+	if err != nil {
+		return nil, err
+	}
+	if s.secretsService == nil {
+		return nil, status.Error(codes.Unimplemented, "secrets service not configured")
+	}
+	projectID, err := uuid.Parse(strings.TrimSpace(req.GetProjectId()))
+	if err != nil {
+		return nil, status.Error(codes.InvalidArgument, "invalid project_id")
+	}
+	purged, err := s.secretsService.PurgeProjectSecrets(ctx, projectID)
+	if err != nil {
+		return nil, mapDomainError(err)
+	}
+	if purged {
+		s.emitSystemAudit(ctx, peer, projectID, pkgAudit.ActionProjectSecretsPurged, map[string]any{
+			"purged": true,
+		})
+	}
+	return &secretsv1.PurgeProjectSecretsResponse{Purged: purged}, nil
+}
+
+func (s *Server) requireInternalPeer(ctx context.Context, allowed map[string]struct{}) (string, error) {
+	peer := strings.ToLower(strings.TrimSpace(grpcauth.TrustedServiceName(ctx)))
+	if s.serviceAuth.Enabled {
+		if peer == "" {
+			return "", status.Error(codes.Unauthenticated, "trusted service authentication required")
+		}
+		if len(allowed) > 0 {
+			if _, ok := allowed[peer]; !ok {
+				return "", status.Errorf(codes.PermissionDenied, "peer %q is not authorized for this internal secrets RPC", peer)
+			}
+		}
+	}
+	return peer, nil
+}
+
+func (s *Server) emitSystemAudit(ctx context.Context, peer string, projectID uuid.UUID, action pkgAudit.Action, meta map[string]any) {
+	if s.auditEmitter == nil {
+		return
+	}
+	if peer == "" {
+		peer = "internal"
+	}
+	if err := s.auditEmitter.Emit(ctx, pkgAudit.Event{
+		Service: pkgAudit.ServiceSecrets,
+		Action:  action.String(),
+		Status:  pkgAudit.StatusSuccess,
+		Actor: pkgAudit.Actor{
+			Type: pkgAudit.ActorTypeSystem,
+			Name: peer,
+		},
+		Target: pkgAudit.Target{
+			Type: pkgAudit.TargetTypeProject,
+			ID:   projectID.String(),
+		},
+		ClientContext: pkgAudit.ExtractClientContext(ctx),
+		Metadata:      meta,
+	}); err != nil {
+		log.Printf("secrets: failed to emit system audit event %s: %v", action, err)
+	}
 }
 
 func (s *Server) parseOrgCall(ctx context.Context, c *authv1.CallerPrincipal, rawOrgID string) (domain.Principal, uuid.UUID, error) {

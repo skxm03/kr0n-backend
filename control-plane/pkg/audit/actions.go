@@ -19,6 +19,8 @@ const (
 	// Secrets & Vault actions
 	ActionProjectEnvVarsUpserted      Action = "project.env_vars_upserted"
 	ActionProjectEnvVarDeleted        Action = "project.env_var_deleted"
+	ActionProjectSecretsResolved      Action = "project.secrets_resolved"
+	ActionProjectSecretsPurged        Action = "project.secrets_purged"
 
 	// Auth & User Identity actions
 	ActionUserRegistered              Action = "user.registered"
@@ -124,6 +126,7 @@ type ProjectBuildSettingsUpdatedPayload struct {
 	Slug                    string `json:"slug"`
 	InstallCommandOverride  bool   `json:"install_command_override"`
 	BuildCommandOverride    bool   `json:"build_command_override"`
+	RunCommandOverride      bool   `json:"run_command_override"`
 	OutputDirectoryOverride bool   `json:"output_directory_override"`
 	Revision                int64  `json:"revision"`
 }

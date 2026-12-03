@@ -99,6 +99,34 @@ func (m *memorySecretsRepo) GetOrCreateProjectKey(_ context.Context, candidate d
 	return &cp, nil
 }
 
+func (m *memorySecretsRepo) UpsertWithDEK(
+	ctx context.Context,
+	candidateKey domain.ProjectKey,
+	projectID uuid.UUID,
+	environment string,
+	encryptFn func(persistedKey *domain.ProjectKey) ([]domain.ProjectEnvVar, error),
+) ([]domain.EnvVarMetadata, error) {
+	persisted, err := m.GetOrCreateProjectKey(ctx, candidateKey)
+	if err != nil {
+		return nil, err
+	}
+	vars, err := encryptFn(persisted)
+	if err != nil {
+		return nil, err
+	}
+	return m.UpsertEncryptedEnvVars(ctx, projectID, environment, vars)
+}
+
+func (m *memorySecretsRepo) PurgeProjectSecrets(_ context.Context, projectID uuid.UUID) (bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	_, hadKey := m.keys[projectID]
+	_, hadVars := m.envVars[projectID]
+	delete(m.keys, projectID)
+	delete(m.envVars, projectID)
+	return hadKey || hadVars, nil
+}
+
 func (m *memorySecretsRepo) UpsertEncryptedEnvVars(
 	_ context.Context,
 	projectID uuid.UUID,

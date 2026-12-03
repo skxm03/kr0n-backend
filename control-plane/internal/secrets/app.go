@@ -100,6 +100,10 @@ func NewApp(ctx context.Context, cfg *config.Config) (*App, error) {
 		cleanup()
 		return nil, fmt.Errorf("load secrets master KEK (run 'make gen-kek' for local dev): %w", err)
 	}
+	if err := keyManager.LoadPreviousKEKs(cfg.PreviousKEKs); err != nil {
+		cleanup()
+		return nil, fmt.Errorf("load previous secrets master KEKs: %w", err)
+	}
 
 	secretsRepo := repository.NewPostgresSecretsRepository(dbPool)
 	authorizer := authz.NewAuthClientAuthorizer(authv1.NewAuthServiceClient(authConn))
@@ -112,18 +116,25 @@ func NewApp(ctx context.Context, cfg *config.Config) (*App, error) {
 		service.WithProjectVerifier(projectVerifier),
 	)
 
+	transportAllowed := make([]string, 0, len(cfg.AllowedClients)+len(cfg.InternalAllowedClients)+len(cfg.PurgeAllowedClients))
+	transportAllowed = append(transportAllowed, cfg.AllowedClients...)
+	transportAllowed = append(transportAllowed, cfg.InternalAllowedClients...)
+	transportAllowed = append(transportAllowed, cfg.PurgeAllowedClients...)
+
 	grpcServer, _, err := grpcruntime.NewServer(grpcruntime.ServerSpec{
 		ServiceName:    "secrets",
 		Env:            cfg.Env,
 		TLSCertFile:    cfg.TLSCertFile,
 		TLSKeyFile:     cfg.TLSKeyFile,
 		ClientCAFile:   caFile,
-		AllowedClients: cfg.AllowedClients,
+		AllowedClients: transportAllowed,
 	}, func(srv *grpc.Server, serviceAuthCfg grpcauth.ServiceAuthConfig) {
 		grpcHandler := handlers.NewServer(
 			secretsSvc,
 			handlers.WithAuditEmitter(auditEmitter),
 			handlers.WithServiceAuthConfig(serviceAuthCfg),
+			handlers.WithInternalAllowedClients(cfg.InternalAllowedClients),
+			handlers.WithPurgeAllowedClients(cfg.PurgeAllowedClients),
 		)
 		secretsv1.RegisterSecretsServiceServer(srv, grpcHandler)
 		secretsv1.RegisterSecretsInternalServiceServer(srv, grpcHandler)

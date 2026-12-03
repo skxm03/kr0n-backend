@@ -144,17 +144,22 @@ func (s *SecretsService) UpsertEnvVars(
 		}
 	}
 
-	dek, dekVer, err := s.getOrGenerateDEK(ctx, projectID)
+	candidateKey, rawDEK, err := s.cipher.GenerateProjectKey(projectID)
 	if err != nil {
 		return nil, err
 	}
 
-	encryptedVars, err := s.cipher.EncryptEnvVars(projectID, env, dek, dekVer, cleaned)
-	if err != nil {
-		return nil, err
-	}
-
-	return s.repo.UpsertEncryptedEnvVars(ctx, projectID, env, encryptedVars)
+	return s.repo.UpsertWithDEK(ctx, *candidateKey, projectID, env, func(persistedKey *domain.ProjectKey) ([]domain.ProjectEnvVar, error) {
+		dek := rawDEK
+		if !bytes.Equal(persistedKey.EncryptedDEK, candidateKey.EncryptedDEK) {
+			unwrapped, unwrapErr := s.cipher.UnwrapProjectKey(persistedKey)
+			if unwrapErr != nil {
+				return nil, unwrapErr
+			}
+			dek = unwrapped
+		}
+		return s.cipher.EncryptEnvVars(projectID, env, dek, persistedKey.DEKVersion, cleaned)
+	})
 }
 
 // ListEnvVars authorizes caller with `project:read`, validates the environment name,
@@ -261,4 +266,12 @@ func (s *SecretsService) ResolveProjectSecrets(
 	}
 
 	return s.cipher.DecryptEnvVars(projectID, env, dek, records)
+}
+
+// PurgeProjectSecrets permanently removes all project keys and encrypted env vars for a deleted project.
+func (s *SecretsService) PurgeProjectSecrets(ctx context.Context, projectID uuid.UUID) (bool, error) {
+	if projectID == uuid.Nil {
+		return false, domain.ErrProjectNotFound
+	}
+	return s.repo.PurgeProjectSecrets(ctx, projectID)
 }

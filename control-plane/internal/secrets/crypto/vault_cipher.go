@@ -73,7 +73,7 @@ func (c *EnvelopeCipher) UnwrapProjectKey(key *domain.ProjectKey) ([]byte, error
 	if key == nil {
 		return nil, domain.ErrProjectKeyNotFound
 	}
-	return c.km.UnwrapDEK(key.ProjectID, key.EncryptedDEK, key.Nonce)
+	return c.km.UnwrapDEKWithVersion(key.ProjectID, key.KEKVersion, key.EncryptedDEK, key.Nonce)
 }
 
 // EncryptEnvVars encrypts plaintext inputs into domain.ProjectEnvVar records.

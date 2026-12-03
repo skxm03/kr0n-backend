@@ -177,7 +177,7 @@ func (s *Server) UpdateProject(ctx context.Context, req *servicemanagerv1.Update
 	}
 
 	var descPtr *string
-	if req.GetDescription() != "" {
+	if req.Description != nil {
 		d := req.GetDescription()
 		descPtr = &d
 	}
@@ -196,13 +196,14 @@ func (s *Server) UpdateProject(ctx context.Context, req *servicemanagerv1.Update
 		return nil, mapDomainError(err)
 	}
 
-	s.emitAudit(ctx, p, orgID, pkgAudit.ActionProjectUpdated, proj, map[string]any{
-		"slug":               proj.Slug,
-		"production_branch":  proj.ProductionBranch,
-		"root_directory":     proj.RootDirectory,
-		"application_preset": proj.ApplicationPreset,
-		"revision":           proj.Revision,
+	updateMeta, _ := pkgAudit.ToMetadata(pkgAudit.ProjectUpdatedPayload{
+		Slug:              proj.Slug,
+		ProductionBranch:  proj.ProductionBranch,
+		RootDirectory:     proj.RootDirectory,
+		ApplicationPreset: proj.ApplicationPreset,
+		Revision:          proj.Revision,
 	})
+	s.emitAudit(ctx, p, orgID, pkgAudit.ActionProjectUpdated, proj, updateMeta)
 
 	return &servicemanagerv1.UpdateProjectResponse{
 		Project: toProjectProto(proj),
@@ -239,13 +240,15 @@ func (s *Server) UpdateProjectBuildSettings(ctx context.Context, req *serviceman
 		return nil, mapDomainError(err)
 	}
 
-	s.emitAudit(ctx, p, orgID, pkgAudit.ActionProjectBuildSettingsUpdated, proj, map[string]any{
-		"slug":                      proj.Slug,
-		"install_command_override":  proj.BuildSettings.InstallCommandOverride,
-		"build_command_override":    proj.BuildSettings.BuildCommandOverride,
-		"output_directory_override": proj.BuildSettings.OutputDirectoryOverride,
-		"revision":                  proj.Revision,
+	bsMeta, _ := pkgAudit.ToMetadata(pkgAudit.ProjectBuildSettingsUpdatedPayload{
+		Slug:                    proj.Slug,
+		InstallCommandOverride:  proj.BuildSettings.InstallCommandOverride,
+		BuildCommandOverride:    proj.BuildSettings.BuildCommandOverride,
+		RunCommandOverride:      proj.BuildSettings.RunCommandOverride,
+		OutputDirectoryOverride: proj.BuildSettings.OutputDirectoryOverride,
+		Revision:                proj.Revision,
 	})
+	s.emitAudit(ctx, p, orgID, pkgAudit.ActionProjectBuildSettingsUpdated, proj, bsMeta)
 
 	return &servicemanagerv1.UpdateProjectBuildSettingsResponse{
 		Project: toProjectProto(proj),
@@ -263,16 +266,20 @@ func (s *Server) DeleteProject(ctx context.Context, req *servicemanagerv1.Delete
 		return nil, status.Error(codes.InvalidArgument, "invalid project_id")
 	}
 
-	if err := s.projectService.DeleteProject(ctx, p, orgID, projectID); err != nil {
+	slug, err := s.projectService.DeleteProjectWithSlug(ctx, p, orgID, projectID)
+	if err != nil {
 		return nil, mapDomainError(err)
 	}
 
+	delMeta, _ := pkgAudit.ToMetadata(pkgAudit.ProjectDeletedPayload{
+		ProjectID: projectID.String(),
+		Slug:      slug,
+	})
 	s.emitAudit(ctx, p, orgID, pkgAudit.ActionProjectDeleted, &domain.Project{
 		ID:             projectID,
 		OrganizationID: orgID,
-	}, map[string]any{
-		"project_id": projectID.String(),
-	})
+		Slug:           slug,
+	}, delMeta)
 
 	return &servicemanagerv1.DeleteProjectResponse{
 		Message: "project deleted successfully",

@@ -1031,7 +1031,7 @@ type UpdateProjectRequest struct {
 	OrgId             string                 `protobuf:"bytes,2,opt,name=org_id,json=orgId,proto3" json:"org_id,omitempty"`
 	ProjectId         string                 `protobuf:"bytes,3,opt,name=project_id,json=projectId,proto3" json:"project_id,omitempty"`
 	Name              string                 `protobuf:"bytes,4,opt,name=name,proto3" json:"name,omitempty"`
-	Description       string                 `protobuf:"bytes,5,opt,name=description,proto3" json:"description,omitempty"`
+	Description       *string                `protobuf:"bytes,5,opt,name=description,proto3,oneof" json:"description,omitempty"`
 	ProductionBranch  string                 `protobuf:"bytes,6,opt,name=production_branch,json=productionBranch,proto3" json:"production_branch,omitempty"`
 	RootDirectory     string                 `protobuf:"bytes,7,opt,name=root_directory,json=rootDirectory,proto3" json:"root_directory,omitempty"`
 	ApplicationPreset string                 `protobuf:"bytes,8,opt,name=application_preset,json=applicationPreset,proto3" json:"application_preset,omitempty"`
@@ -1100,8 +1100,8 @@ func (x *UpdateProjectRequest) GetName() string {
 }
 
 func (x *UpdateProjectRequest) GetDescription() string {
-	if x != nil {
-		return x.Description
+	if x != nil && x.Description != nil {
+		return *x.Description
 	}
 	return ""
 }
@@ -1685,18 +1685,19 @@ const file_servicemanager_v1_servicemanager_proto_rawDesc = "" +
 	"\n" +
 	"project_id\x18\x03 \x01(\tR\tprojectId\"N\n" +
 	"\x12GetProjectResponse\x128\n" +
-	"\aproject\x18\x01 \x01(\v2\x1e.servicemanager.v1.ProjectInfoR\aproject\"\xeb\x02\n" +
+	"\aproject\x18\x01 \x01(\v2\x1e.servicemanager.v1.ProjectInfoR\aproject\"\x80\x03\n" +
 	"\x14UpdateProjectRequest\x127\n" +
 	"\x06caller\x18\x01 \x01(\v2\x18.auth.v1.CallerPrincipalB\x05\x92A\x02@\x01R\x06caller\x12\x15\n" +
 	"\x06org_id\x18\x02 \x01(\tR\x05orgId\x12\x1d\n" +
 	"\n" +
 	"project_id\x18\x03 \x01(\tR\tprojectId\x12\x12\n" +
-	"\x04name\x18\x04 \x01(\tR\x04name\x12 \n" +
-	"\vdescription\x18\x05 \x01(\tR\vdescription\x12+\n" +
+	"\x04name\x18\x04 \x01(\tR\x04name\x12%\n" +
+	"\vdescription\x18\x05 \x01(\tH\x00R\vdescription\x88\x01\x01\x12+\n" +
 	"\x11production_branch\x18\x06 \x01(\tR\x10productionBranch\x12%\n" +
 	"\x0eroot_directory\x18\a \x01(\tR\rrootDirectory\x12-\n" +
 	"\x12application_preset\x18\b \x01(\tR\x11applicationPreset\x12+\n" +
-	"\x11expected_revision\x18\t \x01(\x03R\x10expectedRevision\"Q\n" +
+	"\x11expected_revision\x18\t \x01(\x03R\x10expectedRevisionB\x0e\n" +
+	"\f_description\"Q\n" +
 	"\x15UpdateProjectResponse\x128\n" +
 	"\aproject\x18\x01 \x01(\v2\x1e.servicemanager.v1.ProjectInfoR\aproject\"\x8d\x02\n" +
 	"!UpdateProjectBuildSettingsRequest\x127\n" +
@@ -1863,6 +1864,7 @@ func file_servicemanager_v1_servicemanager_proto_init() {
 	if File_servicemanager_v1_servicemanager_proto != nil {
 		return
 	}
+	file_servicemanager_v1_servicemanager_proto_msgTypes[12].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{

@@ -210,6 +210,7 @@ var SecretsService_ServiceDesc = grpc.ServiceDesc{
 
 const (
 	SecretsInternalService_ResolveProjectSecrets_FullMethodName = "/secrets.v1.SecretsInternalService/ResolveProjectSecrets"
+	SecretsInternalService_PurgeProjectSecrets_FullMethodName   = "/secrets.v1.SecretsInternalService/PurgeProjectSecrets"
 )
 
 // SecretsInternalServiceClient is the client API for SecretsInternalService service.
@@ -221,6 +222,8 @@ const (
 type SecretsInternalServiceClient interface {
 	// ResolveProjectSecrets decrypts and returns plaintext environment variables for a project and environment.
 	ResolveProjectSecrets(ctx context.Context, in *ResolveProjectSecretsRequest, opts ...grpc.CallOption) (*ResolveProjectSecretsResponse, error)
+	// PurgeProjectSecrets permanently removes all project keys and encrypted env vars when a project is deleted.
+	PurgeProjectSecrets(ctx context.Context, in *PurgeProjectSecretsRequest, opts ...grpc.CallOption) (*PurgeProjectSecretsResponse, error)
 }
 
 type secretsInternalServiceClient struct {
@@ -241,6 +244,16 @@ func (c *secretsInternalServiceClient) ResolveProjectSecrets(ctx context.Context
 	return out, nil
 }
 
+func (c *secretsInternalServiceClient) PurgeProjectSecrets(ctx context.Context, in *PurgeProjectSecretsRequest, opts ...grpc.CallOption) (*PurgeProjectSecretsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(PurgeProjectSecretsResponse)
+	err := c.cc.Invoke(ctx, SecretsInternalService_PurgeProjectSecrets_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // SecretsInternalServiceServer is the server API for SecretsInternalService service.
 // All implementations must embed UnimplementedSecretsInternalServiceServer
 // for forward compatibility.
@@ -250,6 +263,8 @@ func (c *secretsInternalServiceClient) ResolveProjectSecrets(ctx context.Context
 type SecretsInternalServiceServer interface {
 	// ResolveProjectSecrets decrypts and returns plaintext environment variables for a project and environment.
 	ResolveProjectSecrets(context.Context, *ResolveProjectSecretsRequest) (*ResolveProjectSecretsResponse, error)
+	// PurgeProjectSecrets permanently removes all project keys and encrypted env vars when a project is deleted.
+	PurgeProjectSecrets(context.Context, *PurgeProjectSecretsRequest) (*PurgeProjectSecretsResponse, error)
 	mustEmbedUnimplementedSecretsInternalServiceServer()
 }
 
@@ -262,6 +277,9 @@ type UnimplementedSecretsInternalServiceServer struct{}
 
 func (UnimplementedSecretsInternalServiceServer) ResolveProjectSecrets(context.Context, *ResolveProjectSecretsRequest) (*ResolveProjectSecretsResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ResolveProjectSecrets not implemented")
+}
+func (UnimplementedSecretsInternalServiceServer) PurgeProjectSecrets(context.Context, *PurgeProjectSecretsRequest) (*PurgeProjectSecretsResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method PurgeProjectSecrets not implemented")
 }
 func (UnimplementedSecretsInternalServiceServer) mustEmbedUnimplementedSecretsInternalServiceServer() {
 }
@@ -303,6 +321,24 @@ func _SecretsInternalService_ResolveProjectSecrets_Handler(srv interface{}, ctx 
 	return interceptor(ctx, in, info, handler)
 }
 
+func _SecretsInternalService_PurgeProjectSecrets_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(PurgeProjectSecretsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(SecretsInternalServiceServer).PurgeProjectSecrets(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: SecretsInternalService_PurgeProjectSecrets_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(SecretsInternalServiceServer).PurgeProjectSecrets(ctx, req.(*PurgeProjectSecretsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // SecretsInternalService_ServiceDesc is the grpc.ServiceDesc for SecretsInternalService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -313,6 +349,10 @@ var SecretsInternalService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "ResolveProjectSecrets",
 			Handler:    _SecretsInternalService_ResolveProjectSecrets_Handler,
+		},
+		{
+			MethodName: "PurgeProjectSecrets",
+			Handler:    _SecretsInternalService_PurgeProjectSecrets_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

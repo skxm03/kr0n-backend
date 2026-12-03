@@ -19,10 +19,18 @@ import (
 type SecretsRepository interface {
 	GetProjectKey(ctx context.Context, projectID uuid.UUID) (*domain.ProjectKey, error)
 	GetOrCreateProjectKey(ctx context.Context, candidate domain.ProjectKey) (*domain.ProjectKey, error)
+	UpsertWithDEK(
+		ctx context.Context,
+		candidateKey domain.ProjectKey,
+		projectID uuid.UUID,
+		environment string,
+		encryptFn func(persistedKey *domain.ProjectKey) ([]domain.ProjectEnvVar, error),
+	) ([]domain.EnvVarMetadata, error)
 	UpsertEncryptedEnvVars(ctx context.Context, projectID uuid.UUID, environment string, vars []domain.ProjectEnvVar) ([]domain.EnvVarMetadata, error)
 	ListEnvVars(ctx context.Context, orgID, projectID uuid.UUID, environment string) ([]domain.EnvVarMetadata, error)
 	GetEncryptedEnvVars(ctx context.Context, projectID uuid.UUID, environment string) ([]domain.ProjectEnvVar, error)
 	DeleteEnvVar(ctx context.Context, orgID, projectID uuid.UUID, environment, key string) error
+	PurgeProjectSecrets(ctx context.Context, projectID uuid.UUID) (bool, error)
 }
 
 // PostgresSecretsRepository implements SecretsRepository backed by PostgreSQL.
@@ -88,6 +96,58 @@ func (r *PostgresSecretsRepository) GetOrCreateProjectKey(
 	return &pk, nil
 }
 
+// UpsertWithDEK atomically ensures the project's DEK exists in project_keys and batch-upserts
+// encrypted environment variables in project_env_vars within a single PostgreSQL transaction.
+func (r *PostgresSecretsRepository) UpsertWithDEK(
+	ctx context.Context,
+	candidateKey domain.ProjectKey,
+	projectID uuid.UUID,
+	environment string,
+	encryptFn func(persistedKey *domain.ProjectKey) ([]domain.ProjectEnvVar, error),
+) ([]domain.EnvVarMetadata, error) {
+	tx, err := r.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
+	if err != nil {
+		return nil, fmt.Errorf("begin tx: %w", err)
+	}
+	defer tx.Rollback(ctx)
+
+	var pk domain.ProjectKey
+	err = tx.QueryRow(ctx, `
+		INSERT INTO project_keys (
+			project_id, encrypted_dek, nonce, dek_version, kek_version, created_at, updated_at
+		) VALUES ($1, $2, $3, $4, $5, now(), now())
+		ON CONFLICT (project_id) DO UPDATE
+			SET project_id = EXCLUDED.project_id
+		RETURNING project_id, encrypted_dek, nonce, dek_version, kek_version, created_at, updated_at;
+	`, candidateKey.ProjectID, candidateKey.EncryptedDEK, candidateKey.Nonce, candidateKey.DEKVersion, candidateKey.KEKVersion).Scan(
+		&pk.ProjectID,
+		&pk.EncryptedDEK,
+		&pk.Nonce,
+		&pk.DEKVersion,
+		&pk.KEKVersion,
+		&pk.CreatedAt,
+		&pk.UpdatedAt,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("get or create project key: %w", err)
+	}
+
+	vars, err := encryptFn(&pk)
+	if err != nil {
+		return nil, err
+	}
+
+	out, err := upsertEncryptedEnvVarsTx(ctx, tx, projectID, environment, vars)
+	if err != nil {
+		return nil, err
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return nil, fmt.Errorf("commit upsert with dek: %w", err)
+	}
+	return out, nil
+}
+
 // UpsertEncryptedEnvVars batch-upserts already-encrypted environment variables into project_env_vars.
 func (r *PostgresSecretsRepository) UpsertEncryptedEnvVars(
 	ctx context.Context,
@@ -105,12 +165,30 @@ func (r *PostgresSecretsRepository) UpsertEncryptedEnvVars(
 	}
 	defer tx.Rollback(ctx)
 
+	out, err := upsertEncryptedEnvVarsTx(ctx, tx, projectID, environment, vars)
+	if err != nil {
+		return nil, err
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return nil, fmt.Errorf("commit upsert encrypted env vars: %w", err)
+	}
+	return out, nil
+}
+
+func upsertEncryptedEnvVarsTx(
+	ctx context.Context,
+	tx pgx.Tx,
+	projectID uuid.UUID,
+	environment string,
+	vars []domain.ProjectEnvVar,
+) ([]domain.EnvVarMetadata, error) {
 	out := make([]domain.EnvVarMetadata, 0, len(vars))
 	now := time.Now().UTC()
 
 	for _, v := range vars {
 		var meta domain.EnvVarMetadata
-		err = tx.QueryRow(ctx, `
+		err := tx.QueryRow(ctx, `
 			INSERT INTO project_env_vars (
 				id, project_id, environment, key, encrypted_value, nonce, dek_version, created_at, updated_at
 			) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $8)
@@ -132,11 +210,30 @@ func (r *PostgresSecretsRepository) UpsertEncryptedEnvVars(
 		meta.HasValue = true
 		out = append(out, meta)
 	}
+	return out, nil
+}
+
+// PurgeProjectSecrets deletes all encrypted env vars and project keys for projectID atomically.
+func (r *PostgresSecretsRepository) PurgeProjectSecrets(ctx context.Context, projectID uuid.UUID) (bool, error) {
+	tx, err := r.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
+	if err != nil {
+		return false, fmt.Errorf("begin tx: %w", err)
+	}
+	defer tx.Rollback(ctx)
+
+	varsTag, err := tx.Exec(ctx, `DELETE FROM project_env_vars WHERE project_id = $1;`, projectID)
+	if err != nil {
+		return false, fmt.Errorf("purge project env vars: %w", err)
+	}
+	keysTag, err := tx.Exec(ctx, `DELETE FROM project_keys WHERE project_id = $1;`, projectID)
+	if err != nil {
+		return false, fmt.Errorf("purge project keys: %w", err)
+	}
 
 	if err := tx.Commit(ctx); err != nil {
-		return nil, fmt.Errorf("commit upsert encrypted env vars: %w", err)
+		return false, fmt.Errorf("commit purge project secrets: %w", err)
 	}
-	return out, nil
+	return varsTag.RowsAffected() > 0 || keysTag.RowsAffected() > 0, nil
 }
 
 // ListEnvVars returns masked metadata for all environment variables in (orgID, projectID, environment) ordered alphabetically by key.

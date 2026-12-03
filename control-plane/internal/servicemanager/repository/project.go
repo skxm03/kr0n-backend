@@ -16,14 +16,15 @@ import (
 )
 
 // UpdateProjectMutation holds mutable fields for updating a Project row and bumping its revision.
+// Nil pointer fields leave the existing database column untouched inside the FOR UPDATE transaction.
 type UpdateProjectMutation struct {
 	OrganizationID    uuid.UUID
 	ProjectID         uuid.UUID
-	Name              string
-	Description       string
-	ProductionBranch  string
-	RootDirectory     string
-	ApplicationPreset string
+	Name              *string
+	Description       *string
+	ProductionBranch  *string
+	RootDirectory     *string
+	ApplicationPreset *string
 	ExpectedRevision  int64
 	UpdatedAt         time.Time
 }
@@ -221,11 +222,11 @@ func (r *PostgresProjectRepository) UpdateProject(ctx context.Context, mut Updat
 
 	_, err = tx.Exec(ctx, `
 		UPDATE projects
-		SET name = $1,
-		    description = $2,
-		    production_branch = $3,
-		    root_directory = $4,
-		    application_preset = $5,
+		SET name = COALESCE($1, name),
+		    description = COALESCE($2, description),
+		    production_branch = COALESCE($3, production_branch),
+		    root_directory = COALESCE($4, root_directory),
+		    application_preset = COALESCE($5, application_preset),
 		    revision = revision + 1,
 		    updated_at = $6
 		WHERE organization_id = $7 AND id = $8;

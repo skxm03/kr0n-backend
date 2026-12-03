@@ -24,9 +24,12 @@ type Config struct {
 	TLSKeyFile                   string   `env:"SECRETS_GRPC_TLS_KEY_FILE"`
 	ClientCAFile                 string   `env:"SECRETS_GRPC_CLIENT_CA_FILE"`
 	FallbackClientCAFile         string   `env:"AUTH_GRPC_CLIENT_CA_FILE"`
-	AllowedClients               []string `env:"SECRETS_GRPC_ALLOWED_CLIENTS" envDefault:"kr0n-gateway,gateway"`
-	MasterKEKPath                string   `env:"SECRETS_MASTER_KEK_PATH" envDefault:"keys/kr0n-kek.key"`
-	MasterKEKVersion             int      `env:"SECRETS_MASTER_KEK_VERSION" envDefault:"1"`
+	AllowedClients         []string `env:"SECRETS_GRPC_ALLOWED_CLIENTS" envDefault:"kr0n-gateway,gateway"`
+	InternalAllowedClients []string `env:"SECRETS_INTERNAL_ALLOWED_CLIENTS" envDefault:"kr0n-runner,runner"`
+	PurgeAllowedClients    []string `env:"SECRETS_PURGE_ALLOWED_CLIENTS" envDefault:"servicemanager,kr0n-servicemanager"`
+	MasterKEKPath          string   `env:"SECRETS_MASTER_KEK_PATH" envDefault:"keys/kr0n-kek.key"`
+	MasterKEKVersion       int      `env:"SECRETS_MASTER_KEK_VERSION" envDefault:"1"`
+	PreviousKEKs           string   `env:"SECRETS_PREVIOUS_KEKS"`
 }
 
 // EffectiveClientCAFile returns SECRETS_GRPC_CLIENT_CA_FILE if set, falling back to AUTH_GRPC_CLIENT_CA_FILE.

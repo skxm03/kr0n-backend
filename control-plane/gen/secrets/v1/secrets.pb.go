@@ -633,6 +633,94 @@ func (x *ResolveProjectSecretsResponse) GetSecrets() map[string]string {
 	return nil
 }
 
+type PurgeProjectSecretsRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	ProjectId     string                 `protobuf:"bytes,1,opt,name=project_id,json=projectId,proto3" json:"project_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *PurgeProjectSecretsRequest) Reset() {
+	*x = PurgeProjectSecretsRequest{}
+	mi := &file_secrets_v1_secrets_proto_msgTypes[10]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PurgeProjectSecretsRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PurgeProjectSecretsRequest) ProtoMessage() {}
+
+func (x *PurgeProjectSecretsRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_secrets_v1_secrets_proto_msgTypes[10]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PurgeProjectSecretsRequest.ProtoReflect.Descriptor instead.
+func (*PurgeProjectSecretsRequest) Descriptor() ([]byte, []int) {
+	return file_secrets_v1_secrets_proto_rawDescGZIP(), []int{10}
+}
+
+func (x *PurgeProjectSecretsRequest) GetProjectId() string {
+	if x != nil {
+		return x.ProjectId
+	}
+	return ""
+}
+
+type PurgeProjectSecretsResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Purged        bool                   `protobuf:"varint,1,opt,name=purged,proto3" json:"purged,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *PurgeProjectSecretsResponse) Reset() {
+	*x = PurgeProjectSecretsResponse{}
+	mi := &file_secrets_v1_secrets_proto_msgTypes[11]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PurgeProjectSecretsResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PurgeProjectSecretsResponse) ProtoMessage() {}
+
+func (x *PurgeProjectSecretsResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_secrets_v1_secrets_proto_msgTypes[11]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PurgeProjectSecretsResponse.ProtoReflect.Descriptor instead.
+func (*PurgeProjectSecretsResponse) Descriptor() ([]byte, []int) {
+	return file_secrets_v1_secrets_proto_rawDescGZIP(), []int{11}
+}
+
+func (x *PurgeProjectSecretsResponse) GetPurged() bool {
+	if x != nil {
+		return x.Purged
+	}
+	return false
+}
+
 var File_secrets_v1_secrets_proto protoreflect.FileDescriptor
 
 const file_secrets_v1_secrets_proto_rawDesc = "" +
@@ -690,7 +778,12 @@ const file_secrets_v1_secrets_proto_rawDesc = "" +
 	"\asecrets\x18\x01 \x03(\v26.secrets.v1.ResolveProjectSecretsResponse.SecretsEntryR\asecrets\x1a:\n" +
 	"\fSecretsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
-	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x012\x8a\v\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\";\n" +
+	"\x1aPurgeProjectSecretsRequest\x12\x1d\n" +
+	"\n" +
+	"project_id\x18\x01 \x01(\tR\tprojectId\"5\n" +
+	"\x1bPurgeProjectSecretsResponse\x12\x16\n" +
+	"\x06purged\x18\x01 \x01(\bR\x06purged2\x8a\v\n" +
 	"\x0eSecretsService\x12\x89\x04\n" +
 	"\x14UpsertProjectEnvVars\x12'.secrets.v1.UpsertProjectEnvVarsRequest\x1a(.secrets.v1.UpsertProjectEnvVarsResponse\"\x9d\x03\x92A\xdf\x02\n" +
 	"'Project Secrets & Environment Variables\x129Upsert write-only encrypted project environment variables\x1a\xe6\x01Encrypts and stores one or more environment variables for a project using AES-256-GCM envelope encryption with AAD. Returns only masked metadata (`••••••••`); plaintext is never returned. Requires `project:update`.b\x10\n" +
@@ -706,9 +799,10 @@ const file_secrets_v1_secrets_proto_rawDesc = "" +
 	"'Project Secrets & Environment Variables\x12#Delete project environment variable\x1axPermanently deletes an environment variable by key for the specified project and environment. Requires `project:update`.b\x10\n" +
 	"\x0e\n" +
 	"\n" +
-	"BearerAuth\x12\x00\x82\xd3\xe4\x93\x027*5/api/v1/orgs/{org_id}/projects/{project_id}/env/{key}2\x86\x01\n" +
+	"BearerAuth\x12\x00\x82\xd3\xe4\x93\x027*5/api/v1/orgs/{org_id}/projects/{project_id}/env/{key}2\xee\x01\n" +
 	"\x16SecretsInternalService\x12l\n" +
-	"\x15ResolveProjectSecrets\x12(.secrets.v1.ResolveProjectSecretsRequest\x1a).secrets.v1.ResolveProjectSecretsResponseB\xb0\x05\x92A\xfe\x03\x12\xd7\x01\n" +
+	"\x15ResolveProjectSecrets\x12(.secrets.v1.ResolveProjectSecretsRequest\x1a).secrets.v1.ResolveProjectSecretsResponse\x12f\n" +
+	"\x13PurgeProjectSecrets\x12&.secrets.v1.PurgeProjectSecretsRequest\x1a'.secrets.v1.PurgeProjectSecretsResponseB\xb0\x05\x92A\xfe\x03\x12\xd7\x01\n" +
 	"\x18kr0n Secrets & Vault API\x12xDedicated zero-trust microservice for envelope-encrypted Project Secrets & Environment Variables (AES-256-GCM with AAD).\":\n" +
 	"\x10kr0n engineering\x12&https://github.com/skxm03/kr0n-backend2\x051.0.0\x1a\x0elocalhost:8080*\x01\x012\x10application/json:\x10application/jsonZ^\n" +
 	"\\\n" +
@@ -731,7 +825,7 @@ func file_secrets_v1_secrets_proto_rawDescGZIP() []byte {
 	return file_secrets_v1_secrets_proto_rawDescData
 }
 
-var file_secrets_v1_secrets_proto_msgTypes = make([]protoimpl.MessageInfo, 11)
+var file_secrets_v1_secrets_proto_msgTypes = make([]protoimpl.MessageInfo, 13)
 var file_secrets_v1_secrets_proto_goTypes = []any{
 	(*EnvVarInput)(nil),                   // 0: secrets.v1.EnvVarInput
 	(*EnvVarMetadata)(nil),                // 1: secrets.v1.EnvVarMetadata
@@ -743,30 +837,34 @@ var file_secrets_v1_secrets_proto_goTypes = []any{
 	(*DeleteProjectEnvVarResponse)(nil),   // 7: secrets.v1.DeleteProjectEnvVarResponse
 	(*ResolveProjectSecretsRequest)(nil),  // 8: secrets.v1.ResolveProjectSecretsRequest
 	(*ResolveProjectSecretsResponse)(nil), // 9: secrets.v1.ResolveProjectSecretsResponse
-	nil,                                   // 10: secrets.v1.ResolveProjectSecretsResponse.SecretsEntry
-	(*timestamppb.Timestamp)(nil),         // 11: google.protobuf.Timestamp
-	(*v1.CallerPrincipal)(nil),            // 12: auth.v1.CallerPrincipal
+	(*PurgeProjectSecretsRequest)(nil),    // 10: secrets.v1.PurgeProjectSecretsRequest
+	(*PurgeProjectSecretsResponse)(nil),   // 11: secrets.v1.PurgeProjectSecretsResponse
+	nil,                                   // 12: secrets.v1.ResolveProjectSecretsResponse.SecretsEntry
+	(*timestamppb.Timestamp)(nil),         // 13: google.protobuf.Timestamp
+	(*v1.CallerPrincipal)(nil),            // 14: auth.v1.CallerPrincipal
 }
 var file_secrets_v1_secrets_proto_depIdxs = []int32{
-	11, // 0: secrets.v1.EnvVarMetadata.created_at:type_name -> google.protobuf.Timestamp
-	11, // 1: secrets.v1.EnvVarMetadata.updated_at:type_name -> google.protobuf.Timestamp
-	12, // 2: secrets.v1.UpsertProjectEnvVarsRequest.caller:type_name -> auth.v1.CallerPrincipal
+	13, // 0: secrets.v1.EnvVarMetadata.created_at:type_name -> google.protobuf.Timestamp
+	13, // 1: secrets.v1.EnvVarMetadata.updated_at:type_name -> google.protobuf.Timestamp
+	14, // 2: secrets.v1.UpsertProjectEnvVarsRequest.caller:type_name -> auth.v1.CallerPrincipal
 	0,  // 3: secrets.v1.UpsertProjectEnvVarsRequest.variables:type_name -> secrets.v1.EnvVarInput
 	1,  // 4: secrets.v1.UpsertProjectEnvVarsResponse.variables:type_name -> secrets.v1.EnvVarMetadata
-	12, // 5: secrets.v1.ListProjectEnvVarsRequest.caller:type_name -> auth.v1.CallerPrincipal
+	14, // 5: secrets.v1.ListProjectEnvVarsRequest.caller:type_name -> auth.v1.CallerPrincipal
 	1,  // 6: secrets.v1.ListProjectEnvVarsResponse.variables:type_name -> secrets.v1.EnvVarMetadata
-	12, // 7: secrets.v1.DeleteProjectEnvVarRequest.caller:type_name -> auth.v1.CallerPrincipal
-	10, // 8: secrets.v1.ResolveProjectSecretsResponse.secrets:type_name -> secrets.v1.ResolveProjectSecretsResponse.SecretsEntry
+	14, // 7: secrets.v1.DeleteProjectEnvVarRequest.caller:type_name -> auth.v1.CallerPrincipal
+	12, // 8: secrets.v1.ResolveProjectSecretsResponse.secrets:type_name -> secrets.v1.ResolveProjectSecretsResponse.SecretsEntry
 	2,  // 9: secrets.v1.SecretsService.UpsertProjectEnvVars:input_type -> secrets.v1.UpsertProjectEnvVarsRequest
 	4,  // 10: secrets.v1.SecretsService.ListProjectEnvVars:input_type -> secrets.v1.ListProjectEnvVarsRequest
 	6,  // 11: secrets.v1.SecretsService.DeleteProjectEnvVar:input_type -> secrets.v1.DeleteProjectEnvVarRequest
 	8,  // 12: secrets.v1.SecretsInternalService.ResolveProjectSecrets:input_type -> secrets.v1.ResolveProjectSecretsRequest
-	3,  // 13: secrets.v1.SecretsService.UpsertProjectEnvVars:output_type -> secrets.v1.UpsertProjectEnvVarsResponse
-	5,  // 14: secrets.v1.SecretsService.ListProjectEnvVars:output_type -> secrets.v1.ListProjectEnvVarsResponse
-	7,  // 15: secrets.v1.SecretsService.DeleteProjectEnvVar:output_type -> secrets.v1.DeleteProjectEnvVarResponse
-	9,  // 16: secrets.v1.SecretsInternalService.ResolveProjectSecrets:output_type -> secrets.v1.ResolveProjectSecretsResponse
-	13, // [13:17] is the sub-list for method output_type
-	9,  // [9:13] is the sub-list for method input_type
+	10, // 13: secrets.v1.SecretsInternalService.PurgeProjectSecrets:input_type -> secrets.v1.PurgeProjectSecretsRequest
+	3,  // 14: secrets.v1.SecretsService.UpsertProjectEnvVars:output_type -> secrets.v1.UpsertProjectEnvVarsResponse
+	5,  // 15: secrets.v1.SecretsService.ListProjectEnvVars:output_type -> secrets.v1.ListProjectEnvVarsResponse
+	7,  // 16: secrets.v1.SecretsService.DeleteProjectEnvVar:output_type -> secrets.v1.DeleteProjectEnvVarResponse
+	9,  // 17: secrets.v1.SecretsInternalService.ResolveProjectSecrets:output_type -> secrets.v1.ResolveProjectSecretsResponse
+	11, // 18: secrets.v1.SecretsInternalService.PurgeProjectSecrets:output_type -> secrets.v1.PurgeProjectSecretsResponse
+	14, // [14:19] is the sub-list for method output_type
+	9,  // [9:14] is the sub-list for method input_type
 	9,  // [9:9] is the sub-list for extension type_name
 	9,  // [9:9] is the sub-list for extension extendee
 	0,  // [0:9] is the sub-list for field type_name
@@ -783,7 +881,7 @@ func file_secrets_v1_secrets_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_secrets_v1_secrets_proto_rawDesc), len(file_secrets_v1_secrets_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   11,
+			NumMessages:   13,
 			NumExtensions: 0,
 			NumServices:   2,
 		},

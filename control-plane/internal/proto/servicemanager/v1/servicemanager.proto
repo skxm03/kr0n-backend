@@ -299,7 +299,7 @@ message UpdateProjectRequest {
   string org_id = 2;
   string project_id = 3;
   string name = 4;
-  string description = 5;
+  optional string description = 5;
   string production_branch = 6;
   string root_directory = 7;
   string application_preset = 8;
