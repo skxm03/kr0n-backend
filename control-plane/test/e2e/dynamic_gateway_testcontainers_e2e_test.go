@@ -140,7 +140,7 @@ services:
 	require.NoError(t, os.WriteFile(gatewayYAMLPath, []byte(strings.TrimSpace(gatewayYAML)), 0644))
 
 	// 4. Create Docker network for container-to-container communication
-	dockerNet, err := network.New(ctx, network.WithDriver("bridge"), network.WithCheckDuplicate())
+	dockerNet, err := network.New(ctx, network.WithDriver("bridge"))
 	require.NoError(t, err, "failed to create docker network")
 	t.Cleanup(func() {
 		_ = dockerNet.Remove(context.Background())
@@ -251,7 +251,7 @@ ENTRYPOINT ["/bin/kr0n-gateway"]
 	t.Run("Healthz returns 200 OK", func(t *testing.T) {
 		resp, err := client.Get(baseURL + "/healthz")
 		require.NoError(t, err)
-		defer resp.Body.Close()
+		defer func() { _ = resp.Body.Close() }()
 
 		assert.Equal(t, http.StatusOK, resp.StatusCode)
 		var body map[string]string
@@ -266,7 +266,7 @@ ENTRYPOINT ["/bin/kr0n-gateway"]
 
 		resp, err := client.Do(req)
 		require.NoError(t, err)
-		defer resp.Body.Close()
+		defer func() { _ = resp.Body.Close() }()
 
 		assert.Equal(t, http.StatusUnauthorized, resp.StatusCode)
 		raw, _ := io.ReadAll(resp.Body)
@@ -281,7 +281,7 @@ ENTRYPOINT ["/bin/kr0n-gateway"]
 
 		resp, err := client.Do(req)
 		require.NoError(t, err)
-		defer resp.Body.Close()
+		defer func() { _ = resp.Body.Close() }()
 
 		assert.Equal(t, http.StatusUnauthorized, resp.StatusCode)
 	})
@@ -308,7 +308,7 @@ ENTRYPOINT ["/bin/kr0n-gateway"]
 
 		resp, err := client.Do(req)
 		require.NoError(t, err)
-		defer resp.Body.Close()
+		defer func() { _ = resp.Body.Close() }()
 
 		assert.Equal(t, http.StatusOK, resp.StatusCode)
 
@@ -338,7 +338,7 @@ ENTRYPOINT ["/bin/kr0n-gateway"]
 
 		resp, err := client.Do(req)
 		require.NoError(t, err)
-		defer resp.Body.Close()
+		defer func() { _ = resp.Body.Close() }()
 
 		assert.Equal(t, http.StatusOK, resp.StatusCode)
 		var res map[string]any
@@ -355,7 +355,7 @@ ENTRYPOINT ["/bin/kr0n-gateway"]
 
 		resp, err := client.Do(req)
 		require.NoError(t, err)
-		defer resp.Body.Close()
+		defer func() { _ = resp.Body.Close() }()
 
 		assert.True(t, resp.StatusCode == http.StatusOK || resp.StatusCode == http.StatusNoContent, "CORS status %d", resp.StatusCode)
 		assert.NotEmpty(t, resp.Header.Get("Access-Control-Allow-Origin"))
@@ -368,7 +368,7 @@ ENTRYPOINT ["/bin/kr0n-gateway"]
 
 		resp, err := client.Do(req)
 		require.NoError(t, err)
-		defer resp.Body.Close()
+		defer func() { _ = resp.Body.Close() }()
 
 		assert.Equal(t, http.StatusNotFound, resp.StatusCode)
 	})

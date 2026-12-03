@@ -321,7 +321,8 @@ func (c *HTTPClient) ExploreDirectory(ctx context.Context, token string, owner, 
 			continue
 		}
 
-		if entry.Type == "tree" {
+		switch entry.Type {
+		case "tree":
 			d := "/" + clean
 			allDirs[d] = true
 			parent := getParentDir(d)
@@ -330,7 +331,7 @@ func (c *HTTPClient) ExploreDirectory(ctx context.Context, token string, owner, 
 				childDirs[parent] = make(map[string]bool)
 			}
 			childDirs[parent][d] = true
-		} else if entry.Type == "blob" {
+		case "blob":
 			dir, filename := splitDirFile(clean)
 			allDirs[dir] = true
 			dirFiles[dir] = append(dirFiles[dir], filename)
@@ -535,7 +536,7 @@ func (c *HTTPClient) doGetJSON(ctx context.Context, endpoint, token string, dst 
 	if err != nil {
 		return fmt.Errorf("%w: %v", ErrUpstream, err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	switch resp.StatusCode {
 	case http.StatusOK:

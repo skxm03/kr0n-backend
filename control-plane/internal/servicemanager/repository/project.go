@@ -57,7 +57,7 @@ func (r *PostgresProjectRepository) CreateProject(ctx context.Context, p *domain
 	if err != nil {
 		return nil, fmt.Errorf("begin tx: %w", err)
 	}
-	defer tx.Rollback(ctx)
+	defer func() { _ = tx.Rollback(ctx) }()
 
 	_, err = tx.Exec(ctx, `
 		INSERT INTO projects (
@@ -200,7 +200,7 @@ func (r *PostgresProjectRepository) UpdateProject(ctx context.Context, mut Updat
 	if err != nil {
 		return nil, fmt.Errorf("begin tx: %w", err)
 	}
-	defer tx.Rollback(ctx)
+	defer func() { _ = tx.Rollback(ctx) }()
 
 	var currentRev int64
 	err = tx.QueryRow(ctx, `
@@ -263,7 +263,7 @@ func (r *PostgresProjectRepository) UpdateBuildSettings(
 	if err != nil {
 		return nil, fmt.Errorf("begin tx: %w", err)
 	}
-	defer tx.Rollback(ctx)
+	defer func() { _ = tx.Rollback(ctx) }()
 
 	var currentRev int64
 	err = tx.QueryRow(ctx, `

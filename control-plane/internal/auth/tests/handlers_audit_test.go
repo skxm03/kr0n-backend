@@ -76,7 +76,7 @@ func TestHandlers_ListAuditEventsHTTP(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer clientConn.Close()
+	defer func() { _ = clientConn.Close() }()
 
 	mux := runtime.NewServeMux(runtime.WithMetadata(gateway.GatewayMetadataAnnotator(nil)))
 	if err := authv1.RegisterAuthServiceHandler(ctx, mux, clientConn); err != nil {

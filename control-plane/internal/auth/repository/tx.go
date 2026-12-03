@@ -93,7 +93,7 @@ func (r *PostgresTxRunner) WithTx(ctx context.Context, fn func(ctx context.Conte
 	if err != nil {
 		return fmt.Errorf("begin transaction: %w", err)
 	}
-	defer tx.Rollback(ctx)
+	defer func() { _ = tx.Rollback(ctx) }()
 
 	if err := fn(withTx(ctx, tx)); err != nil {
 		return err

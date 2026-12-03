@@ -149,7 +149,7 @@ func Serve(ctx context.Context, serviceName, addr string, srv *grpc.Server) erro
 	if err != nil {
 		return fmt.Errorf("listen %s on %s: %w", serviceName, addr, err)
 	}
-	defer lis.Close()
+	defer func() { _ = lis.Close() }()
 
 	errChan := make(chan error, 1)
 	go func() {

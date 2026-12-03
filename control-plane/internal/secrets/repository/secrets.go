@@ -109,7 +109,7 @@ func (r *PostgresSecretsRepository) UpsertWithDEK(
 	if err != nil {
 		return nil, fmt.Errorf("begin tx: %w", err)
 	}
-	defer tx.Rollback(ctx)
+	defer func() { _ = tx.Rollback(ctx) }()
 
 	var pk domain.ProjectKey
 	err = tx.QueryRow(ctx, `
@@ -163,7 +163,7 @@ func (r *PostgresSecretsRepository) UpsertEncryptedEnvVars(
 	if err != nil {
 		return nil, fmt.Errorf("begin tx: %w", err)
 	}
-	defer tx.Rollback(ctx)
+	defer func() { _ = tx.Rollback(ctx) }()
 
 	out, err := upsertEncryptedEnvVarsTx(ctx, tx, projectID, environment, vars)
 	if err != nil {
@@ -219,7 +219,7 @@ func (r *PostgresSecretsRepository) PurgeProjectSecrets(ctx context.Context, pro
 	if err != nil {
 		return false, fmt.Errorf("begin tx: %w", err)
 	}
-	defer tx.Rollback(ctx)
+	defer func() { _ = tx.Rollback(ctx) }()
 
 	varsTag, err := tx.Exec(ctx, `DELETE FROM project_env_vars WHERE project_id = $1;`, projectID)
 	if err != nil {

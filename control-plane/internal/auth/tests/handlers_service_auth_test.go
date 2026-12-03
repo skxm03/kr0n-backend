@@ -177,7 +177,7 @@ func TestServiceAuth_Interceptor_E2E(t *testing.T) {
 	}()
 	t.Cleanup(func() { grpcServer.Stop() })
 
-	conn, err := grpc.DialContext(context.Background(), "bufnet",
+	conn, err := grpc.NewClient("passthrough:///bufnet",
 		grpc.WithContextDialer(func(context.Context, string) (net.Conn, error) {
 			return lis.Dial()
 		}),
@@ -353,20 +353,17 @@ func TestServiceAuth_RealTransport_mTLS(t *testing.T) {
 	t.Cleanup(func() { grpcServer.Stop() })
 
 	dialTLS := func(cfg *tls.Config) (*grpc.ClientConn, error) {
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-		defer cancel()
 		var creds credentials.TransportCredentials
 		if cfg != nil {
 			creds = credentials.NewTLS(cfg)
 		} else {
 			creds = insecure.NewCredentials()
 		}
-		return grpc.DialContext(ctx, "bufnet",
+		return grpc.NewClient("passthrough:///bufnet",
 			grpc.WithContextDialer(func(context.Context, string) (net.Conn, error) {
 				return lis.Dial()
 			}),
 			grpc.WithTransportCredentials(creds),
-			grpc.WithBlock(),
 		)
 	}
 
@@ -382,7 +379,7 @@ func TestServiceAuth_RealTransport_mTLS(t *testing.T) {
 		if err != nil {
 			t.Fatalf("expected mTLS connection to succeed, got %v", err)
 		}
-		defer conn.Close()
+		defer func() { _ = conn.Close() }()
 
 		client := authv1.NewAuthServiceClient(conn)
 		regResp, err := client.Register(context.Background(), &authv1.RegisterRequest{
@@ -408,7 +405,7 @@ func TestServiceAuth_RealTransport_mTLS(t *testing.T) {
 		}
 		conn, err := dialTLS(clientTLS)
 		if err == nil {
-			defer conn.Close()
+			defer func() { _ = conn.Close() }()
 			client := authv1.NewAuthServiceClient(conn)
 			_, err = client.Register(context.Background(), &authv1.RegisterRequest{
 				Email:       "untrusted@kr0n.dev",
@@ -430,7 +427,7 @@ func TestServiceAuth_RealTransport_mTLS(t *testing.T) {
 		}
 		conn, err := dialTLS(clientTLS)
 		if err == nil {
-			defer conn.Close()
+			defer func() { _ = conn.Close() }()
 			client := authv1.NewAuthServiceClient(conn)
 			_, err = client.Register(context.Background(), &authv1.RegisterRequest{
 				Email:       "nocert@kr0n.dev",
@@ -456,7 +453,7 @@ func TestServiceAuth_RealTransport_mTLS(t *testing.T) {
 		if err != nil {
 			t.Fatalf("expected TLS handshake to succeed (valid CA), got %v", err)
 		}
-		defer conn.Close()
+		defer func() { _ = conn.Close() }()
 
 		client := authv1.NewAuthServiceClient(conn)
 
@@ -485,7 +482,7 @@ func TestServiceAuth_RealTransport_mTLS(t *testing.T) {
 		}
 		conn, err := dialTLS(clientTLS)
 		if err == nil {
-			defer conn.Close()
+			defer func() { _ = conn.Close() }()
 			client := authv1.NewAuthServiceClient(conn)
 			_, err = client.Register(context.Background(), &authv1.RegisterRequest{
 				Email:       "expired@kr0n.dev",
@@ -508,7 +505,7 @@ func TestServiceAuth_RealTransport_mTLS(t *testing.T) {
 		}
 		conn, err := dialTLS(clientTLS)
 		if err == nil {
-			defer conn.Close()
+			defer func() { _ = conn.Close() }()
 			client := authv1.NewAuthServiceClient(conn)
 			_, err = client.Register(context.Background(), &authv1.RegisterRequest{
 				Email:       "wrongserver@kr0n.dev",
@@ -531,7 +528,7 @@ func TestServiceAuth_RealTransport_mTLS(t *testing.T) {
 		}
 		conn, err := dialTLS(clientTLS)
 		if err == nil {
-			defer conn.Close()
+			defer func() { _ = conn.Close() }()
 			client := authv1.NewAuthServiceClient(conn)
 			_, err = client.Register(context.Background(), &authv1.RegisterRequest{
 				Email:       "untrustedserver@kr0n.dev",
@@ -556,7 +553,7 @@ func TestServiceAuth_RealTransport_mTLS(t *testing.T) {
 		if err != nil {
 			t.Fatalf("expected TLS handshake to succeed: %v", err)
 		}
-		defer conn.Close()
+		defer func() { _ = conn.Close() }()
 
 		client := authv1.NewAuthServiceClient(conn)
 		jwks, err := client.GetJWKS(context.Background(), &authv1.GetJWKSRequest{})

@@ -116,7 +116,7 @@ func (r *PostgresOutboxRepository) RecordEvent(ctx context.Context, ev *OutboxEv
 	if err != nil {
 		return fmt.Errorf("begin outbox tx: %w", err)
 	}
-	defer tx.Rollback(ctx)
+	defer func() { _ = tx.Rollback(ctx) }()
 
 	if err := r.RecordEventTx(ctx, tx, ev); err != nil {
 		return err

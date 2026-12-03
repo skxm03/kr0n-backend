@@ -311,7 +311,7 @@ func requireReachable(t testing.TB, raw string) {
 		skipOrFail(t, fmt.Sprintf("cannot reach test database: %v", err))
 		return
 	}
-	conn.Close(ctx)
+	_ = conn.Close(ctx)
 }
 
 // EnsureLatest migrates dbURL to the latest embedded version for all services (auth, servicemanager, secrets)
@@ -391,7 +391,7 @@ func NewOwnedDatabase(t testing.TB) string {
 	if err != nil {
 		t.Fatalf("connect to test database server: %v", err)
 	}
-	defer admin.Close(ctx)
+	defer func() { _ = admin.Close(ctx) }()
 	if _, err := admin.Exec(ctx, `CREATE DATABASE `+pgx.Identifier{name}.Sanitize()); err != nil {
 		t.Fatalf("create owned test database %q: %v", name, err)
 	}
@@ -403,7 +403,7 @@ func NewOwnedDatabase(t testing.TB) string {
 			t.Errorf("cleanup: connect to drop %q: %v", name, err)
 			return
 		}
-		defer c.Close(cctx)
+		defer func() { _ = c.Close(cctx) }()
 		if _, err := c.Exec(cctx, `DROP DATABASE IF EXISTS `+pgx.Identifier{name}.Sanitize()+` WITH (FORCE)`); err != nil {
 			t.Errorf("cleanup: drop owned database %q: %v", name, err)
 		}

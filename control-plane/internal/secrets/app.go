@@ -158,13 +158,13 @@ func NewApp(ctx context.Context, cfg *config.Config) (*App, error) {
 func (a *App) Run(ctx context.Context) error {
 	defer a.dbPool.Close()
 	if a.smConn != nil {
-		defer a.smConn.Close()
+		defer func() { _ = a.smConn.Close() }()
 	}
 	if a.authConn != nil {
-		defer a.authConn.Close()
+		defer func() { _ = a.authConn.Close() }()
 	}
 	if a.auditEmitter != nil {
-		defer a.auditEmitter.Close()
+		defer func() { _ = a.auditEmitter.Close() }()
 	}
 	return grpcruntime.Serve(ctx, "secrets", a.cfg.GRPCAddr, a.grpcServer)
 }

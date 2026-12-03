@@ -245,7 +245,7 @@ func TestPostgresSink_BatchInsertAndIdempotency(t *testing.T) {
 	}
 
 	pgSink := sinks.NewPostgresSink(pool, false)
-	defer pgSink.Close()
+	defer func() { _ = pgSink.Close() }()
 
 	ip := net.ParseIP("203.0.113.42")
 	ua := "kr0n-test-agent/1.0"

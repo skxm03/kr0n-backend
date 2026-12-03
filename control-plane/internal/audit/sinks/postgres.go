@@ -88,7 +88,7 @@ func (s *PostgresSink) WriteBatch(ctx context.Context, events []pkgAudit.Event) 
 	}
 
 	br := s.pool.SendBatch(ctx, batch)
-	defer br.Close()
+	defer func() { _ = br.Close() }()
 
 	var (
 		permErrs  map[int]error

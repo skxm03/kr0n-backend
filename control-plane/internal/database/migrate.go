@@ -35,19 +35,19 @@ func NewMigratorWithTable(databaseURL string, migrationsFS fs.FS, migrationsTabl
 
 	driver, err := pgxmigrate.WithInstance(db, cfg)
 	if err != nil {
-		db.Close()
+		_ = db.Close()
 		return nil, nil, fmt.Errorf("create pgx migration driver: %w", err)
 	}
 
 	sourceDriver, err := iofs.New(migrationsFS, ".")
 	if err != nil {
-		db.Close()
+		_ = db.Close()
 		return nil, nil, fmt.Errorf("create iofs source driver: %w", err)
 	}
 
 	m, err := migrate.NewWithInstance("iofs", sourceDriver, "pgx5", driver)
 	if err != nil {
-		db.Close()
+		_ = db.Close()
 		return nil, nil, fmt.Errorf("create migrate instance: %w", err)
 	}
 

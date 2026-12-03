@@ -31,8 +31,6 @@ type Sink interface {
 // Returning an error rejects the event and routes the delivery to the dead-letter queue.
 type EventTransformer func(ev pkgAudit.Event) (pkgAudit.Event, error)
 
-const redactedPlaceholder = pkgAudit.RedactedPlaceholder
-
 // RedactSensitiveMetadataTransformer returns an EventTransformer that recursively scrubs
 // sensitive keys (passwords, secrets, tokens, private keys) from Event.Metadata before persistence.
 func RedactSensitiveMetadataTransformer(extraKeys ...string) EventTransformer {

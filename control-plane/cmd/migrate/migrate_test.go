@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"strings"
 	"testing"
 	"time"
 
@@ -28,7 +27,7 @@ func TestMigrationsLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatalf("sql.Open() failed: %v", err)
 	}
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
@@ -313,10 +312,6 @@ func TestMigrationsLifecycle(t *testing.T) {
 	}
 
 	t.Log("Integration test completed successfully!")
-}
-
-func contains(s, substr string) bool {
-	return strings.Contains(s, substr)
 }
 
 func TestModularMigrationVersions(t *testing.T) {

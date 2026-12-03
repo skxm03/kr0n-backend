@@ -69,7 +69,7 @@ func TestE2E_Refresh_Logout_Lifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatalf("register failed: %v", err)
 	}
-	defer regResp.Body.Close()
+	defer func() { _ = regResp.Body.Close() }()
 	if regResp.StatusCode != http.StatusCreated {
 		b, _ := io.ReadAll(regResp.Body)
 		t.Fatalf("expected 201 Created on register, got %d: %s", regResp.StatusCode, string(b))
@@ -95,7 +95,7 @@ func TestE2E_Refresh_Logout_Lifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatalf("login failed: %v", err)
 	}
-	defer loginResp.Body.Close()
+	defer func() { _ = loginResp.Body.Close() }()
 	if loginResp.StatusCode != http.StatusOK {
 		b, _ := io.ReadAll(loginResp.Body)
 		t.Fatalf("expected 200 OK on login, got %d: %s", loginResp.StatusCode, string(b))
@@ -148,7 +148,7 @@ func TestE2E_Refresh_Logout_Lifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatalf("refresh request failed: %v", err)
 	}
-	defer refResp.Body.Close()
+	defer func() { _ = refResp.Body.Close() }()
 	if refResp.StatusCode != http.StatusOK {
 		b, _ := io.ReadAll(refResp.Body)
 		t.Fatalf("expected 200 OK on refresh, got %d: %s", refResp.StatusCode, string(b))
@@ -206,7 +206,7 @@ func TestE2E_Refresh_Logout_Lifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatalf("second refresh request failed: %v", err)
 	}
-	defer newRefResp.Body.Close()
+	defer func() { _ = newRefResp.Body.Close() }()
 	if newRefResp.StatusCode != http.StatusOK {
 		b, _ := io.ReadAll(newRefResp.Body)
 		t.Fatalf("expected 200 OK on second refresh, got %d: %s", newRefResp.StatusCode, string(b))
@@ -224,7 +224,7 @@ func TestE2E_Refresh_Logout_Lifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatalf("old refresh request failed: %v", err)
 	}
-	defer oldRefResp.Body.Close()
+	defer func() { _ = oldRefResp.Body.Close() }()
 	if oldRefResp.StatusCode != http.StatusUnauthorized {
 		b, _ := io.ReadAll(oldRefResp.Body)
 		t.Fatalf("expected 401 Unauthorized for reused old refresh token, got %d: %s", oldRefResp.StatusCode, string(b))
@@ -246,7 +246,7 @@ func TestE2E_Refresh_Logout_Lifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatalf("logout request failed: %v", err)
 	}
-	defer logoutResp.Body.Close()
+	defer func() { _ = logoutResp.Body.Close() }()
 	if logoutResp.StatusCode != http.StatusOK {
 		b, _ := io.ReadAll(logoutResp.Body)
 		t.Fatalf("expected 200 OK on logout, got %d: %s", logoutResp.StatusCode, string(b))
@@ -259,7 +259,7 @@ func TestE2E_Refresh_Logout_Lifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatalf("post-logout refresh request failed: %v", err)
 	}
-	defer postLogoutResp.Body.Close()
+	defer func() { _ = postLogoutResp.Body.Close() }()
 	if postLogoutResp.StatusCode != http.StatusUnauthorized {
 		b, _ := io.ReadAll(postLogoutResp.Body)
 		t.Fatalf("expected 401 Unauthorized after logout, got %d: %s", postLogoutResp.StatusCode, string(b))
@@ -302,7 +302,7 @@ func TestE2E_Refresh_EdgeCases(t *testing.T) {
 		if err != nil {
 			t.Fatalf("request failed: %v", err)
 		}
-		defer resp.Body.Close()
+		defer func() { _ = resp.Body.Close() }()
 
 		if resp.StatusCode != http.StatusUnauthorized {
 			t.Fatalf("expected 401 Unauthorized, got %d", resp.StatusCode)
@@ -327,7 +327,7 @@ func TestE2E_Refresh_EdgeCases(t *testing.T) {
 	rReq, _ := http.NewRequestWithContext(ctx, http.MethodPost, registerURL, bytes.NewReader(regBody))
 	rReq.Header.Set("Content-Type", "application/json")
 	rResp, _ := http.DefaultClient.Do(rReq)
-	rResp.Body.Close()
+	_ = rResp.Body.Close()
 
 	lBody, _ := json.Marshal(map[string]string{
 		"email":    email,
@@ -339,7 +339,7 @@ func TestE2E_Refresh_EdgeCases(t *testing.T) {
 	var lData LoginResponseDTO
 	_ = json.NewDecoder(lResp.Body).Decode(&lData)
 	refreshToken := GetCookieValue(lResp, "refresh_token")
-	lResp.Body.Close()
+	_ = lResp.Body.Close()
 
 	// 2. Expired session
 	t.Run("expired session fails with generic 401", func(t *testing.T) {
@@ -354,7 +354,7 @@ func TestE2E_Refresh_EdgeCases(t *testing.T) {
 		if err != nil {
 			t.Fatalf("request failed: %v", err)
 		}
-		defer resp.Body.Close()
+		defer func() { _ = resp.Body.Close() }()
 
 		if resp.StatusCode != http.StatusUnauthorized {
 			t.Fatalf("expected 401 Unauthorized for expired session, got %d", resp.StatusCode)
@@ -379,7 +379,7 @@ func TestE2E_Refresh_EdgeCases(t *testing.T) {
 		if err != nil {
 			t.Fatalf("request failed: %v", err)
 		}
-		defer resp.Body.Close()
+		defer func() { _ = resp.Body.Close() }()
 
 		if resp.StatusCode != http.StatusUnauthorized {
 			t.Fatalf("expected 401 Unauthorized for revoked session, got %d", resp.StatusCode)
@@ -403,7 +403,7 @@ func TestE2E_Refresh_EdgeCases(t *testing.T) {
 		r2Req, _ := http.NewRequestWithContext(ctx, http.MethodPost, registerURL, bytes.NewReader(r2Body))
 		r2Req.Header.Set("Content-Type", "application/json")
 		r2Resp, _ := http.DefaultClient.Do(r2Req)
-		r2Resp.Body.Close()
+		_ = r2Resp.Body.Close()
 
 		l2Body, _ := json.Marshal(map[string]string{
 			"email":    user2Email,
@@ -415,7 +415,7 @@ func TestE2E_Refresh_EdgeCases(t *testing.T) {
 		var l2Data LoginResponseDTO
 		_ = json.NewDecoder(l2Resp.Body).Decode(&l2Data)
 		refreshToken2 := GetCookieValue(l2Resp, "refresh_token")
-		l2Resp.Body.Close()
+		_ = l2Resp.Body.Close()
 
 		// Suspend user
 		_, err := dbPool.Exec(ctx, "UPDATE users SET status = 'suspended' WHERE id = $1", l2Data.User.ID)
@@ -429,7 +429,7 @@ func TestE2E_Refresh_EdgeCases(t *testing.T) {
 		if err != nil {
 			t.Fatalf("request failed: %v", err)
 		}
-		defer resp.Body.Close()
+		defer func() { _ = resp.Body.Close() }()
 
 		if resp.StatusCode != http.StatusForbidden {
 			t.Fatalf("expected 403 Forbidden for suspended user, got %d", resp.StatusCode)
@@ -469,7 +469,7 @@ func TestE2E_Refresh_ConcurrentRequests(t *testing.T) {
 	rReq, _ := http.NewRequestWithContext(ctx, http.MethodPost, registerURL, bytes.NewReader(regBody))
 	rReq.Header.Set("Content-Type", "application/json")
 	rResp, _ := http.DefaultClient.Do(rReq)
-	rResp.Body.Close()
+	_ = rResp.Body.Close()
 
 	lBody, _ := json.Marshal(map[string]string{
 		"email":    email,
@@ -481,7 +481,7 @@ func TestE2E_Refresh_ConcurrentRequests(t *testing.T) {
 	var lData LoginResponseDTO
 	_ = json.NewDecoder(lResp.Body).Decode(&lData)
 	tokenToRotate := GetCookieValue(lResp, "refresh_token")
-	lResp.Body.Close()
+	_ = lResp.Body.Close()
 
 	const concurrency = 10
 	var (
@@ -501,13 +501,14 @@ func TestE2E_Refresh_ConcurrentRequests(t *testing.T) {
 			if err != nil {
 				return
 			}
-			defer resp.Body.Close()
+			defer func() { _ = resp.Body.Close() }()
 
 			mu.Lock()
 			defer mu.Unlock()
-			if resp.StatusCode == http.StatusOK {
+			switch resp.StatusCode {
+			case http.StatusOK:
 				successCount++
-			} else if resp.StatusCode == http.StatusUnauthorized {
+			case http.StatusUnauthorized:
 				failureCount++
 			}
 		}()

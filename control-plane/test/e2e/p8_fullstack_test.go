@@ -135,7 +135,7 @@ func TestE2E_FullStack_Reset_RotationReuse_RateLimit_OAuth_RBAC_Tokens_Audit(t *
 	if err != nil {
 		t.Fatalf("listen gRPC: %v", err)
 	}
-	defer grpcLis.Close()
+	defer func() { _ = grpcLis.Close() }()
 	go func() { _ = grpcServer.Serve(grpcLis) }()
 	defer grpcServer.GracefulStop()
 
@@ -146,7 +146,7 @@ func TestE2E_FullStack_Reset_RotationReuse_RateLimit_OAuth_RBAC_Tokens_Audit(t *
 	if err != nil {
 		t.Fatalf("dial gRPC: %v", err)
 	}
-	defer authConn.Close()
+	defer func() { _ = authConn.Close() }()
 	authClient := authv1.NewAuthServiceClient(authConn)
 
 	// Redis leaky-bucket rate limiter via Redis Testcontainer
@@ -207,7 +207,7 @@ func TestE2E_FullStack_Reset_RotationReuse_RateLimit_OAuth_RBAC_Tokens_Audit(t *
 		if err != nil {
 			t.Fatalf("do %s %s: %v", method, path, err)
 		}
-		defer resp.Body.Close()
+		defer func() { _ = resp.Body.Close() }()
 		raw, _ := io.ReadAll(resp.Body)
 		return resp, raw
 	}
@@ -225,7 +225,7 @@ func TestE2E_FullStack_Reset_RotationReuse_RateLimit_OAuth_RBAC_Tokens_Audit(t *
 		if err != nil {
 			t.Fatalf("do %s %s: %v", method, path, err)
 		}
-		defer resp.Body.Close()
+		defer func() { _ = resp.Body.Close() }()
 		raw, _ := io.ReadAll(resp.Body)
 		return resp, raw
 	}
@@ -300,7 +300,7 @@ func TestE2E_FullStack_Reset_RotationReuse_RateLimit_OAuth_RBAC_Tokens_Audit(t *
 		t.Fatalf("github start: %v", err)
 	}
 	startRaw, _ := io.ReadAll(startResp.Body)
-	startResp.Body.Close()
+	_ = startResp.Body.Close()
 	if startResp.StatusCode != http.StatusOK {
 		t.Fatalf("expected 200 from github start, got %d: %s", startResp.StatusCode, string(startRaw))
 	}
@@ -324,7 +324,7 @@ func TestE2E_FullStack_Reset_RotationReuse_RateLimit_OAuth_RBAC_Tokens_Audit(t *
 	if err != nil {
 		t.Fatalf("github callback: %v", err)
 	}
-	cbResp.Body.Close()
+	_ = cbResp.Body.Close()
 	if cbResp.StatusCode != http.StatusFound {
 		t.Fatalf("expected 302 Found from github callback redirect, got %d", cbResp.StatusCode)
 	}

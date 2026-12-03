@@ -112,7 +112,7 @@ func TestE2E_EmailVerification_Lifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to listen on gRPC loopback: %v", err)
 	}
-	defer grpcListener.Close()
+	defer func() { _ = grpcListener.Close() }()
 
 	go func() {
 		_ = grpcServer.Serve(grpcListener)
@@ -126,7 +126,7 @@ func TestE2E_EmailVerification_Lifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to dial auth gRPC: %v", err)
 	}
-	defer authConn.Close()
+	defer func() { _ = authConn.Close() }()
 
 	authClient := authv1.NewAuthServiceClient(authConn)
 	_ = authClient
@@ -139,7 +139,7 @@ func TestE2E_EmailVerification_Lifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to listen on HTTP loopback: %v", err)
 	}
-	defer httpListener.Close()
+	defer func() { _ = httpListener.Close() }()
 
 	httpServer := &http.Server{
 		Handler: gwRouter,
@@ -177,7 +177,7 @@ func TestE2E_EmailVerification_Lifecycle(t *testing.T) {
 		if err != nil {
 			t.Fatalf("registration request failed: %v", err)
 		}
-		defer resp.Body.Close()
+		defer func() { _ = resp.Body.Close() }()
 
 		if resp.StatusCode != http.StatusCreated {
 			body, _ := io.ReadAll(resp.Body)
@@ -248,7 +248,7 @@ func TestE2E_EmailVerification_Lifecycle(t *testing.T) {
 		if err != nil {
 			t.Fatalf("verify email request failed: %v", err)
 		}
-		defer vResp.Body.Close()
+		defer func() { _ = vResp.Body.Close() }()
 
 		if vResp.StatusCode != http.StatusOK {
 			body, _ := io.ReadAll(vResp.Body)
@@ -288,7 +288,7 @@ func TestE2E_EmailVerification_Lifecycle(t *testing.T) {
 		if err != nil {
 			t.Fatalf("reuse request failed: %v", err)
 		}
-		defer reuseResp.Body.Close()
+		defer func() { _ = reuseResp.Body.Close() }()
 
 		if reuseResp.StatusCode != http.StatusBadRequest {
 			t.Fatalf("expected status 400 Bad Request on token reuse, got %d", reuseResp.StatusCode)
@@ -318,7 +318,7 @@ func TestE2E_EmailVerification_Lifecycle(t *testing.T) {
 		if err != nil {
 			t.Fatalf("request failed: %v", err)
 		}
-		defer resp.Body.Close()
+		defer func() { _ = resp.Body.Close() }()
 
 		if resp.StatusCode != http.StatusBadRequest {
 			t.Fatalf("expected 400 Bad Request, got %d", resp.StatusCode)
@@ -367,7 +367,7 @@ func TestE2E_EmailVerification_Lifecycle(t *testing.T) {
 		if err != nil {
 			t.Fatalf("request failed: %v", err)
 		}
-		defer resp.Body.Close()
+		defer func() { _ = resp.Body.Close() }()
 
 		if resp.StatusCode != http.StatusBadRequest {
 			t.Fatalf("expected 400 Bad Request, got %d", resp.StatusCode)
@@ -407,7 +407,7 @@ func TestE2E_EmailVerification_Lifecycle(t *testing.T) {
 		if err != nil {
 			t.Fatalf("registration failed: %v", err)
 		}
-		resp.Body.Close()
+		_ = resp.Body.Close()
 
 		sentMsg, ok := waitForLastMessage(emailSender, 2*time.Second)
 		if !ok {
@@ -436,11 +436,12 @@ func TestE2E_EmailVerification_Lifecycle(t *testing.T) {
 				if err != nil {
 					return
 				}
-				defer cResp.Body.Close()
+				defer func() { _ = cResp.Body.Close() }()
 
-				if cResp.StatusCode == http.StatusOK {
+				switch cResp.StatusCode {
+				case http.StatusOK:
 					atomic.AddInt64(&successCount, 1)
-				} else if cResp.StatusCode == http.StatusBadRequest {
+				case http.StatusBadRequest:
 					atomic.AddInt64(&failureCount, 1)
 				}
 			}()
@@ -501,7 +502,7 @@ func TestE2E_EmailVerification_Manual10StepsVerification(t *testing.T) {
 	if err != nil {
 		t.Fatalf("listen gRPC failed: %v", err)
 	}
-	defer grpcListener.Close()
+	defer func() { _ = grpcListener.Close() }()
 	go func() { _ = grpcServer.Serve(grpcListener) }()
 	defer grpcServer.GracefulStop()
 
@@ -509,7 +510,7 @@ func TestE2E_EmailVerification_Manual10StepsVerification(t *testing.T) {
 	if err != nil {
 		t.Fatalf("dial gRPC failed: %v", err)
 	}
-	defer authConn.Close()
+	defer func() { _ = authConn.Close() }()
 
 	authClient := authv1.NewAuthServiceClient(authConn)
 	_ = authClient
@@ -522,10 +523,10 @@ func TestE2E_EmailVerification_Manual10StepsVerification(t *testing.T) {
 	if err != nil {
 		t.Fatalf("listen HTTP failed: %v", err)
 	}
-	defer httpListener.Close()
+	defer func() { _ = httpListener.Close() }()
 	httpServer := &http.Server{Handler: gwRouter}
 	go func() { _ = httpServer.Serve(httpListener) }()
-	defer httpServer.Close()
+	defer func() { _ = httpServer.Close() }()
 
 	baseURL := "http://" + httpListener.Addr().String()
 	registerURL := baseURL + "/api/v1/auth/register"
@@ -547,7 +548,7 @@ func TestE2E_EmailVerification_Manual10StepsVerification(t *testing.T) {
 	}
 	var regDTO RegisterResponseDTO
 	_ = json.NewDecoder(rResp.Body).Decode(&regDTO)
-	rResp.Body.Close()
+	_ = rResp.Body.Close()
 	parsedUID, _ := uuid.Parse(regDTO.UserID)
 	t.Logf("Step 1 PASSED: Registered user %s", regDTO.UserID)
 
@@ -601,7 +602,7 @@ func TestE2E_EmailVerification_Manual10StepsVerification(t *testing.T) {
 	if err != nil || vResp.StatusCode != http.StatusOK {
 		t.Fatalf("Step 5 failed: status %d, err: %v", vResp.StatusCode, err)
 	}
-	vResp.Body.Close()
+	_ = vResp.Body.Close()
 	t.Log("Step 5 PASSED: Gateway returned 200 OK")
 
 	// 6. Confirm email_verified_at is populated
@@ -637,7 +638,7 @@ func TestE2E_EmailVerification_Manual10StepsVerification(t *testing.T) {
 	}
 	var errDTO ErrorResponseDTO
 	_ = json.NewDecoder(reuseResp.Body).Decode(&errDTO)
-	reuseResp.Body.Close()
+	_ = reuseResp.Body.Close()
 	if errDTO.Error != "invalid or expired verification token" {
 		t.Fatalf("Step 9 failed: expected 'invalid or expired verification token', got %q", errDTO.Error)
 	}
@@ -664,7 +665,7 @@ func TestE2E_EmailVerification_Manual10StepsVerification(t *testing.T) {
 		t.Fatalf("Step 10 failed: expected 400 Bad Request for expired token, got %d", expResp.StatusCode)
 	}
 	_ = json.NewDecoder(expResp.Body).Decode(&errDTO)
-	expResp.Body.Close()
+	_ = expResp.Body.Close()
 	if errDTO.Error != "invalid or expired verification token" {
 		t.Fatalf("Step 10 failed: expected 'invalid or expired verification token', got %q", errDTO.Error)
 	}

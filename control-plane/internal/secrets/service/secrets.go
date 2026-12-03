@@ -71,45 +71,6 @@ func (s *SecretsService) require(ctx context.Context, p domain.Principal, orgID 
 	return nil
 }
 
-func (s *SecretsService) getOrGenerateDEK(ctx context.Context, projectID uuid.UUID) ([]byte, int, error) {
-	if s.cipher == nil {
-		return nil, 0, domain.ErrMasterKeyNotConfigured
-	}
-
-	existingKey, err := s.repo.GetProjectKey(ctx, projectID)
-	if err == nil && existingKey != nil {
-		dek, err := s.cipher.UnwrapProjectKey(existingKey)
-		if err != nil {
-			return nil, 0, err
-		}
-		return dek, existingKey.DEKVersion, nil
-	}
-	if err != nil && !errors.Is(err, domain.ErrProjectKeyNotFound) {
-		return nil, 0, err
-	}
-
-	candidateKey, rawDEK, err := s.cipher.GenerateProjectKey(projectID)
-	if err != nil {
-		return nil, 0, err
-	}
-
-	persistedKey, err := s.repo.GetOrCreateProjectKey(ctx, *candidateKey)
-	if err != nil {
-		return nil, 0, err
-	}
-
-	// If another concurrent request won the insert race, unwrap the winner's key
-	if !bytes.Equal(persistedKey.EncryptedDEK, candidateKey.EncryptedDEK) {
-		dek, err := s.cipher.UnwrapProjectKey(persistedKey)
-		if err != nil {
-			return nil, 0, err
-		}
-		return dek, persistedKey.DEKVersion, nil
-	}
-
-	return rawDEK, persistedKey.DEKVersion, nil
-}
-
 // UpsertEnvVars authorizes caller with `project:update`, validates the environment name and variable batch,
 // verifies project ownership via ProjectVerifier, encrypts secrets via VaultCipher, and upserts them into `project_env_vars`.
 // Returns only masked metadata; raw secret values are never returned.

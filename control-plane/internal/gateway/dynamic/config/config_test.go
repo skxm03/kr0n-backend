@@ -1,7 +1,6 @@
 package config
 
 import (
-	"os"
 	"testing"
 	"time"
 )
@@ -63,10 +62,8 @@ services:
 }
 
 func TestLoadConfig_EnvExpansion(t *testing.T) {
-	_ = os.Setenv("TEST_GATEWAY_PORT", "8888")
-	_ = os.Setenv("TEST_AUTH_HOST", "auth.internal")
-	defer os.Unsetenv("TEST_GATEWAY_PORT")
-	defer os.Unsetenv("TEST_AUTH_HOST")
+	t.Setenv("TEST_GATEWAY_PORT", "8888")
+	t.Setenv("TEST_AUTH_HOST", "auth.internal")
 
 	yamlData := `
 gateway:
@@ -174,8 +171,7 @@ services:
 }
 
 func TestLoadConfig_DynamicEnvServiceAddressFallback(t *testing.T) {
-	_ = os.Setenv("BILLING_GRPC_ADDR", "billing.internal:50052")
-	defer os.Unsetenv("BILLING_GRPC_ADDR")
+	t.Setenv("BILLING_GRPC_ADDR", "billing.internal:50052")
 
 	yamlData := `
 services:

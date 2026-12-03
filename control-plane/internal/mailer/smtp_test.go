@@ -64,7 +64,7 @@ func (s *mockSMTPServer) serve() {
 }
 
 func (s *mockSMTPServer) handle(conn net.Conn) {
-	defer conn.Close()
+	defer func() { _ = conn.Close() }()
 	w := bufio.NewWriter(conn)
 	r := bufio.NewReader(conn)
 
@@ -202,7 +202,7 @@ func TestSMTPSender_NetworkTimeoutsErrorsAndNoLeaks(t *testing.T) {
 	if err != nil {
 		t.Fatalf("listen: %v", err)
 	}
-	defer stallLn.Close()
+	defer func() { _ = stallLn.Close() }()
 
 	go func() {
 		for {
@@ -211,7 +211,7 @@ func TestSMTPSender_NetworkTimeoutsErrorsAndNoLeaks(t *testing.T) {
 				return
 			}
 			go func(c net.Conn) {
-				defer c.Close()
+				defer func() { _ = c.Close() }()
 				buf := make([]byte, 64)
 				for {
 					if _, err := c.Read(buf); err != nil {

@@ -52,8 +52,8 @@ func TestLeakyBucketDrainsOverTime(t *testing.T) {
 	l, mr := newTestLimiter(t, Policy{Capacity: 2, LeakPerSec: 1})
 	ctx := context.Background()
 
-	l.Allow(ctx, "k")
-	l.Allow(ctx, "k")
+	_, _ = l.Allow(ctx, "k")
+	_, _ = l.Allow(ctx, "k")
 	if r, _ := l.Allow(ctx, "k"); r.Allowed {
 		t.Fatal("bucket should be full")
 	}
@@ -116,7 +116,7 @@ func TestLeakyBucketRemainingAndRetryAfter(t *testing.T) {
 		t.Fatalf("limit/remaining = %d/%d", r.Limit, r.Remaining)
 	}
 	for i := 0; i < 3; i++ {
-		l.Allow(context.Background(), "k")
+		_, _ = l.Allow(context.Background(), "k")
 	}
 	r, _ = l.Allow(context.Background(), "k")
 	if r.Allowed || r.RetryAfter != 500*time.Millisecond {

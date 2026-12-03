@@ -55,7 +55,7 @@ func exchangeOAuthToken(ctx context.Context, client *http.Client, tokenURL strin
 	if err != nil {
 		return "", fmt.Errorf("%w: %v", exchangeErr, err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	bodyBytes, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<16))
 	if resp.StatusCode != http.StatusOK {
@@ -91,7 +91,7 @@ func fetchOAuthJSON(ctx context.Context, client *http.Client, endpoint, accessTo
 	if err != nil {
 		return fmt.Errorf("%w: %v", exchangeErr, err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	bodyBytes, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if resp.StatusCode != http.StatusOK {

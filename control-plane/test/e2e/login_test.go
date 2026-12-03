@@ -129,7 +129,7 @@ func TestE2E_Login_Slice(t *testing.T) {
 	if err != nil {
 		t.Fatalf("register request failed: %v", err)
 	}
-	defer regResp.Body.Close()
+	defer func() { _ = regResp.Body.Close() }()
 
 	if regResp.StatusCode != http.StatusCreated {
 		b, _ := io.ReadAll(regResp.Body)
@@ -157,7 +157,7 @@ func TestE2E_Login_Slice(t *testing.T) {
 		if err != nil {
 			t.Fatalf("login request failed: %v", err)
 		}
-		defer resp.Body.Close()
+		defer func() { _ = resp.Body.Close() }()
 
 		if resp.StatusCode != http.StatusOK {
 			b, _ := io.ReadAll(resp.Body)
@@ -240,7 +240,7 @@ func TestE2E_Login_Slice(t *testing.T) {
 		if err != nil {
 			t.Fatalf("login request failed: %v", err)
 		}
-		defer resp.Body.Close()
+		defer func() { _ = resp.Body.Close() }()
 
 		if resp.StatusCode != http.StatusUnauthorized {
 			t.Fatalf("expected 401 Unauthorized, got %d", resp.StatusCode)
@@ -272,7 +272,7 @@ func TestE2E_Login_Slice(t *testing.T) {
 		if err != nil {
 			t.Fatalf("login request failed: %v", err)
 		}
-		defer resp.Body.Close()
+		defer func() { _ = resp.Body.Close() }()
 
 		if resp.StatusCode != http.StatusUnauthorized {
 			t.Fatalf("expected 401 Unauthorized, got %d", resp.StatusCode)
@@ -302,7 +302,7 @@ func TestE2E_Login_Slice(t *testing.T) {
 		regReq, _ := http.NewRequestWithContext(ctx, http.MethodPost, registerURL, bytes.NewReader(regBody))
 		regReq.Header.Set("Content-Type", "application/json")
 		regResp, _ := http.DefaultClient.Do(regReq)
-		regResp.Body.Close()
+		_ = regResp.Body.Close()
 
 		// Update status to suspended in database
 		_, err := dbPool.Exec(ctx, "UPDATE users SET status = 'suspended' WHERE email = $1", inactiveEmail)
@@ -322,7 +322,7 @@ func TestE2E_Login_Slice(t *testing.T) {
 		if err != nil {
 			t.Fatalf("login request failed: %v", err)
 		}
-		defer resp.Body.Close()
+		defer func() { _ = resp.Body.Close() }()
 
 		if resp.StatusCode != http.StatusForbidden {
 			t.Fatalf("expected 403 Forbidden for suspended user, got %d", resp.StatusCode)

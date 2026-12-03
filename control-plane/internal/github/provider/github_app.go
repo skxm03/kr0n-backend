@@ -255,7 +255,7 @@ func (p *GitHubAppProvider) GetInstallationToken(ctx context.Context, installati
 	if err != nil {
 		return "", time.Time{}, fmt.Errorf("%w: %v", ErrGitHubAppAPI, err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode == http.StatusNotFound {
 		return "", time.Time{}, ErrInstallationNotFound
@@ -353,7 +353,7 @@ func (p *GitHubAppProvider) doGetJSON(ctx context.Context, endpoint, bearerToken
 	if err != nil {
 		return fmt.Errorf("%w: %v", ErrGitHubAppAPI, err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode == http.StatusNotFound {
 		return ErrInstallationNotFound

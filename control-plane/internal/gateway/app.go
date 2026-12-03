@@ -243,10 +243,10 @@ func NewApp(cfg *config.Config) (*App, error) {
 
 // Run starts the HTTP server and blocks until ctx is canceled or the server fails.
 func (a *App) Run(ctx context.Context) error {
-	defer a.authConn.Close()
-	defer a.rdb.Close()
+	defer func() { _ = a.authConn.Close() }()
+	defer func() { _ = a.rdb.Close() }()
 	if a.auditEmitter != nil {
-		defer a.auditEmitter.Close()
+		defer func() { _ = a.auditEmitter.Close() }()
 	}
 	if a.dynManager != nil {
 		defer a.dynManager.Close()

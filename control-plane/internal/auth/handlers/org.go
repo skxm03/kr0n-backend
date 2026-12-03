@@ -573,18 +573,3 @@ func (s *Server) ListAuditEvents(ctx context.Context, req *authv1.ListAuditEvent
 	}
 	return &authv1.ListAuditEventsResponse{Events: out}, nil
 }
-
-func (s *Server) parseOrgCall(ctx context.Context, c *authv1.CallerPrincipal, rawOrgID string) (domain.Principal, uuid.UUID, error) {
-	p, err := s.ParseCallerPrincipal(ctx, c)
-	if err != nil {
-		return domain.Principal{}, uuid.Nil, err
-	}
-	if s.orgService == nil {
-		return domain.Principal{}, uuid.Nil, status.Error(codes.Unimplemented, "org service not configured")
-	}
-	orgID, err := uuid.Parse(strings.TrimSpace(rawOrgID))
-	if err != nil {
-		return domain.Principal{}, uuid.Nil, status.Error(codes.InvalidArgument, "invalid org_id")
-	}
-	return p, orgID, nil
-}

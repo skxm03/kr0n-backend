@@ -60,6 +60,9 @@ func TestRetry_UnifiedAttemptCountAndContextAbort(t *testing.T) {
 		attempts.Add(1)
 		return errFail
 	})
+	if !errors.Is(err, errFail) {
+		t.Fatalf("expected %v, got %v", errFail, err)
+	}
 	if got := attempts.Load(); got != 1 {
 		t.Fatalf("expected 1 attempt with maxRetries=0, got %d", got)
 	}

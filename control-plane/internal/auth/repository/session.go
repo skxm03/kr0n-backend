@@ -140,7 +140,7 @@ func (r *PostgresSessionRepository) Rotate(ctx context.Context, oldTokenHash str
 	if err != nil {
 		return nil, fmt.Errorf("begin transaction: %w", err)
 	}
-	defer tx.Rollback(ctx)
+	defer func() { _ = tx.Rollback(ctx) }()
 
 	const selectSQL = `
 		SELECT s.id, s.user_id, s.token_hash, s.user_agent, host(s.ip_address), s.expires_at, s.revoked_at, s.created_at, s.last_seen_at,

@@ -68,7 +68,7 @@ func TestE2E_UserRegistration(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to listen on gRPC loopback: %v", err)
 	}
-	defer grpcListener.Close()
+	defer func() { _ = grpcListener.Close() }()
 
 	go func() {
 		_ = grpcServer.Serve(grpcListener)
@@ -82,7 +82,7 @@ func TestE2E_UserRegistration(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to dial auth gRPC: %v", err)
 	}
-	defer authConn.Close()
+	defer func() { _ = authConn.Close() }()
 
 	gwRouter, err := newE2ETestRouter(authConn)
 	if err != nil {
@@ -93,7 +93,7 @@ func TestE2E_UserRegistration(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to listen on HTTP loopback: %v", err)
 	}
-	defer httpListener.Close()
+	defer func() { _ = httpListener.Close() }()
 
 	httpServer := &http.Server{
 		Handler: gwRouter,
@@ -132,7 +132,7 @@ func TestE2E_UserRegistration(t *testing.T) {
 		if err != nil {
 			t.Fatalf("HTTP request failed: %v", err)
 		}
-		defer resp.Body.Close()
+		defer func() { _ = resp.Body.Close() }()
 
 		if resp.StatusCode != http.StatusCreated {
 			body, _ := io.ReadAll(resp.Body)
@@ -236,7 +236,7 @@ func TestE2E_UserRegistration(t *testing.T) {
 		if err != nil {
 			t.Fatalf("HTTP request failed: %v", err)
 		}
-		defer resp.Body.Close()
+		defer func() { _ = resp.Body.Close() }()
 
 		if resp.StatusCode != http.StatusConflict {
 			body, _ := io.ReadAll(resp.Body)
@@ -269,7 +269,7 @@ func TestE2E_UserRegistration(t *testing.T) {
 		if err != nil {
 			t.Fatalf("HTTP request failed: %v", err)
 		}
-		defer resp.Body.Close()
+		defer func() { _ = resp.Body.Close() }()
 
 		if resp.StatusCode != http.StatusBadRequest {
 			t.Fatalf("expected status 400 Bad Request, got %d", resp.StatusCode)
@@ -291,7 +291,7 @@ func TestE2E_UserRegistration(t *testing.T) {
 		if err != nil {
 			t.Fatalf("HTTP request failed: %v", err)
 		}
-		defer resp.Body.Close()
+		defer func() { _ = resp.Body.Close() }()
 
 		if resp.StatusCode != http.StatusBadRequest {
 			t.Fatalf("expected status 400 Bad Request, got %d", resp.StatusCode)
@@ -313,7 +313,7 @@ func TestE2E_UserRegistration(t *testing.T) {
 		if err != nil {
 			t.Fatalf("HTTP request failed: %v", err)
 		}
-		defer resp.Body.Close()
+		defer func() { _ = resp.Body.Close() }()
 
 		if resp.StatusCode != http.StatusBadRequest {
 			t.Fatalf("expected status 400 Bad Request, got %d", resp.StatusCode)

@@ -11,7 +11,7 @@ func TestDialUpstreamInsecure(t *testing.T) {
 	if err != nil {
 		t.Fatalf("unexpected error creating insecure client connection: %v", err)
 	}
-	defer conn.Close()
+	defer func() { _ = conn.Close() }()
 
 	if conn.Target() != "127.0.0.1:50053" {
 		t.Errorf("expected target 127.0.0.1:50053, got %s", conn.Target())

@@ -49,7 +49,6 @@ func TestValidate(t *testing.T) {
 type fakeTB struct {
 	testing.TB
 	skipped, failed bool
-	msg             string
 }
 
 func (f *fakeTB) Helper()                           {}
@@ -181,7 +180,7 @@ func TestEnsureLatest_FreshPartialAndDirtyDatabases(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		defer conn.Close(ctx)
+		defer func() { _ = conn.Close(ctx) }()
 		if _, err := conn.Exec(ctx, `UPDATE schema_migrations SET dirty = true`); err != nil {
 			t.Fatal(err)
 		}

@@ -192,10 +192,10 @@ func NewApp(ctx context.Context, cfg *config.Config) (*App, error) {
 func (a *App) Run(ctx context.Context) error {
 	defer a.dbPool.Close()
 	if a.rmqSender != nil {
-		defer a.rmqSender.Close()
+		defer func() { _ = a.rmqSender.Close() }()
 	}
 	if a.auditEmitter != nil {
-		defer a.auditEmitter.Close()
+		defer func() { _ = a.auditEmitter.Close() }()
 	}
 
 	workerCtx, cancelWorker := context.WithCancel(ctx)

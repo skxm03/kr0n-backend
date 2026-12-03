@@ -87,13 +87,6 @@ func (s *Server) ParseCallerPrincipal(ctx context.Context, c *authv1.CallerPrinc
 	return domain.Principal{}, status.Error(codes.Unauthenticated, "authentication required: missing caller passport")
 }
 
-func actorTypeFromPrincipal(p domain.Principal) string {
-	if p.Kind == domain.ActorTypeAPIToken {
-		return domain.ActorTypeAPIToken
-	}
-	return domain.ActorTypeUser
-}
-
 func requireSessionPrincipal(p domain.Principal) error {
 	if p.Kind == domain.ActorTypeAPIToken {
 		return status.Error(codes.PermissionDenied, "api tokens cannot access session-only endpoints")

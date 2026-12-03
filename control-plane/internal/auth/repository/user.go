@@ -61,7 +61,7 @@ func (r *PostgresUserRepository) CreateWithPasswordAndVerificationToken(ctx cont
 		return err
 	}
 	if owned {
-		defer tx.Rollback(ctx)
+		defer func() { _ = tx.Rollback(ctx) }()
 	}
 
 	const insertUserSQL = `
@@ -294,7 +294,7 @@ func (r *PostgresUserRepository) CreateVerificationToken(ctx context.Context, to
 	if err != nil {
 		return fmt.Errorf("begin transaction: %w", err)
 	}
-	defer tx.Rollback(ctx)
+	defer func() { _ = tx.Rollback(ctx) }()
 
 	if _, err := tx.Exec(ctx, `
 		UPDATE email_verification_tokens
@@ -341,7 +341,7 @@ func (r *PostgresUserRepository) CreatePasswordResetToken(ctx context.Context, t
 	if err != nil {
 		return fmt.Errorf("begin transaction: %w", err)
 	}
-	defer tx.Rollback(ctx)
+	defer func() { _ = tx.Rollback(ctx) }()
 
 	if _, err := tx.Exec(ctx, `
 		UPDATE password_reset_tokens
@@ -379,7 +379,7 @@ func (r *PostgresUserRepository) ConsumePasswordResetAndUpdatePassword(ctx conte
 		return uuid.Nil, err
 	}
 	if owned {
-		defer tx.Rollback(ctx)
+		defer func() { _ = tx.Rollback(ctx) }()
 	}
 
 	const selectSQL = `
@@ -519,7 +519,7 @@ func (r *PostgresUserRepository) resolveOAuthUserTx(ctx context.Context, profile
 	if err != nil {
 		return nil, false, err
 	}
-	defer tx.Rollback(ctx)
+	defer func() { _ = tx.Rollback(ctx) }()
 
 	// 1. Check if oauth_identities already links (provider, provider_user_id)
 	const selectByOAuthSQL = `
@@ -699,7 +699,7 @@ func (r *PostgresUserRepository) ConsumeVerificationToken(ctx context.Context, t
 	if err != nil {
 		return nil, fmt.Errorf("begin verification transaction: %w", err)
 	}
-	defer tx.Rollback(ctx)
+	defer func() { _ = tx.Rollback(ctx) }()
 
 	const selectSQL = `
 		SELECT t.id, t.user_id, t.token_hash, t.expires_at, t.consumed_at, t.created_at,

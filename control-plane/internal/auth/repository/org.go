@@ -140,7 +140,7 @@ func (r *PostgresOrgRepository) CreateOrg(ctx context.Context, o *Organization, 
 	if err != nil {
 		return fmt.Errorf("begin tx: %w", err)
 	}
-	defer tx.Rollback(ctx)
+	defer func() { _ = tx.Rollback(ctx) }()
 
 	_, err = tx.Exec(ctx, `
 		INSERT INTO organizations (id, name, slug, created_at, updated_at)
@@ -231,7 +231,7 @@ func (r *PostgresOrgRepository) DeleteOrg(ctx context.Context, orgID uuid.UUID) 
 	if err != nil {
 		return fmt.Errorf("begin tx: %w", err)
 	}
-	defer tx.Rollback(ctx)
+	defer func() { _ = tx.Rollback(ctx) }()
 
 	var exists bool
 	err = tx.QueryRow(ctx, `SELECT true FROM organizations WHERE id = $1 FOR UPDATE;`, orgID).Scan(&exists)
@@ -332,7 +332,7 @@ func (r *PostgresOrgRepository) UpdateMemberRole(ctx context.Context, orgID, tar
 	if err != nil {
 		return fmt.Errorf("begin tx: %w", err)
 	}
-	defer tx.Rollback(ctx)
+	defer func() { _ = tx.Rollback(ctx) }()
 
 	var currentRole string
 	err = tx.QueryRow(ctx, `
@@ -372,7 +372,7 @@ func (r *PostgresOrgRepository) RemoveMember(ctx context.Context, orgID, targetU
 	if err != nil {
 		return fmt.Errorf("begin tx: %w", err)
 	}
-	defer tx.Rollback(ctx)
+	defer func() { _ = tx.Rollback(ctx) }()
 
 	var currentRole string
 	err = tx.QueryRow(ctx, `
@@ -459,7 +459,7 @@ func (r *PostgresOrgRepository) CreateInvite(ctx context.Context, inv *Invite, e
 	if err != nil {
 		return fmt.Errorf("begin tx: %w", err)
 	}
-	defer tx.Rollback(ctx)
+	defer func() { _ = tx.Rollback(ctx) }()
 
 	var alreadyMember bool
 	if err := tx.QueryRow(ctx, `
@@ -504,7 +504,7 @@ func (r *PostgresOrgRepository) AcceptInvite(ctx context.Context, userID uuid.UU
 	if err != nil {
 		return nil, fmt.Errorf("begin tx: %w", err)
 	}
-	defer tx.Rollback(ctx)
+	defer func() { _ = tx.Rollback(ctx) }()
 
 	var (
 		invID      uuid.UUID
@@ -701,7 +701,7 @@ func (r *PostgresOrgRepository) ProvisionDefaultOrg(ctx context.Context, userID 
 		return nil, err
 	}
 	if owned {
-		defer tx.Rollback(ctx)
+		defer func() { _ = tx.Rollback(ctx) }()
 	}
 
 	var userOrgCount int
