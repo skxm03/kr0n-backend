@@ -60,6 +60,23 @@ middleware_profiles:
         window: 1m
         fail_open: false
 
+  session_only_api:
+    - cors:
+        allow_credentials: true
+    - audit_log
+    - rate_limit:
+        zone: sensitive_ip
+        key: ip
+        requests: 100
+        window: 1m
+    - authentication:
+        allow_api_tokens: false
+    - rate_limit:
+        zone: session_only
+        key: user
+        requests: 100
+        window: 1m
+
   webhook_ingress:
     - recovery
     - request_id
@@ -123,11 +140,28 @@ services:
         use:
           - public_api
 
-      sensitive_ops:
+      session_only_ops:
         match:
+          - path: "/api/v1/me"
+            type: exact
+            methods: [GET]
+          - path: "/api/v1/auth/sessions"
+            type: exact
+            methods: [GET]
+          - path: "/api/v1/auth/sessions/*"
+            type: prefix
+            methods: [DELETE]
+          - path: "/api/v1/auth/change-password"
+            type: exact
+            methods: [POST]
           - path: "/api/v1/orgs"
             type: exact
             methods: [POST]
+        use:
+          - session_only_api
+
+      sensitive_ops:
+        match:
           - path: "/api/v1/orgs/*"
             type: prefix
             methods: [POST, PUT, PATCH, DELETE]

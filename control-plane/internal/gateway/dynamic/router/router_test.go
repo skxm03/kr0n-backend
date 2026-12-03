@@ -485,7 +485,7 @@ func TestRouter_CORSPreflightOptionsBypassesAuth(t *testing.T) {
 	})
 
 	mwReg := middleware.NewRegistry()
-	_ = mwReg.Register("cors", builtins.NewCORSFactory())
+	_ = mwReg.Register("cors", builtins.NewCORSFactory("https://app.example.com"))
 	_ = mwReg.Register("authentication", func(cfg map[string]any) (middleware.Middleware, error) {
 		return func(next http.Handler) http.Handler {
 			return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

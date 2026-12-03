@@ -125,12 +125,15 @@ func (s *Server) CreateOrganization(ctx context.Context, req *authv1.CreateOrgan
 	if s.serviceAuth.Enabled && !IsTrustedService(ctx) {
 		return nil, status.Error(codes.Unauthenticated, "trusted service authentication required")
 	}
-	if s.orgService == nil {
-		return nil, status.Error(codes.Unimplemented, "org service not configured")
-	}
 	p, err := s.ParseCallerPrincipal(ctx, req.GetCaller())
 	if err != nil {
 		return nil, err
+	}
+	if err := requireSessionPrincipal(p); err != nil {
+		return nil, err
+	}
+	if s.orgService == nil {
+		return nil, status.Error(codes.Unimplemented, "org service not configured")
 	}
 	o, err := s.orgService.CreateOrg(ctx, p.UserID, req.GetName(), req.GetSlug())
 	if err != nil {

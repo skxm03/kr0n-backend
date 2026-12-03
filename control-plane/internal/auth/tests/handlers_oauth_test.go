@@ -148,3 +148,29 @@ func TestCompleteOAuth_StateCSRFValidation(t *testing.T) {
 		}
 	})
 }
+
+func TestSessionOnlyEndpoints_RejectAPITokens(t *testing.T) {
+	srv := handlers.NewServer(&mockRegistrationService{}, &mockSessionService{})
+	apiTokenCaller := &authv1.CallerPrincipal{
+		UserId:     uuid.NewString(),
+		Kind:       domain.ActorTypeAPIToken,
+		TokenOrgId: uuid.NewString(),
+	}
+	ctx := context.Background()
+
+	if _, err := srv.GetMe(ctx, &authv1.GetMeRequest{Caller: apiTokenCaller}); status.Code(err) != codes.PermissionDenied {
+		t.Fatalf("GetMe must reject api_token, got %v", err)
+	}
+	if _, err := srv.ListSessions(ctx, &authv1.ListSessionsRequest{Caller: apiTokenCaller}); status.Code(err) != codes.PermissionDenied {
+		t.Fatalf("ListSessions must reject api_token, got %v", err)
+	}
+	if _, err := srv.RevokeSession(ctx, &authv1.RevokeSessionRequest{Caller: apiTokenCaller, SessionId: uuid.NewString()}); status.Code(err) != codes.PermissionDenied {
+		t.Fatalf("RevokeSession must reject api_token, got %v", err)
+	}
+	if _, err := srv.ChangePassword(ctx, &authv1.ChangePasswordRequest{Caller: apiTokenCaller, CurrentPassword: "a", NewPassword: "b"}); status.Code(err) != codes.PermissionDenied {
+		t.Fatalf("ChangePassword must reject api_token, got %v", err)
+	}
+	if _, err := srv.CreateOrganization(ctx, &authv1.CreateOrganizationRequest{Caller: apiTokenCaller, Name: "Test"}); status.Code(err) != codes.PermissionDenied {
+		t.Fatalf("CreateOrganization must reject api_token, got %v", err)
+	}
+}

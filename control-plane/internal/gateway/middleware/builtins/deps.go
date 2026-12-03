@@ -21,6 +21,7 @@ type SharedDeps struct {
 	Limiter          ratelimit.Limiter
 	LimiterFactory   func(prefix string, policy ratelimit.Policy) (ratelimit.Limiter, error)
 	RedisClient      *redis.Client
-	TrustedProxies   []*net.IPNet
-	MaxBodyBytes     int64
+	TrustedProxies     []*net.IPNet
+	MaxBodyBytes       int64
+	DefaultCORSOrigins []string
 }

@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"golang.org/x/sync/singleflight"
 )
 
 var (
@@ -153,6 +154,7 @@ type Verifier struct {
 	lastRefresh        time.Time
 	minRefreshInterval time.Duration
 	provider           KeySetProvider
+	refreshGroup       singleflight.Group
 	issuer             string
 	audience           string
 }
@@ -225,33 +227,55 @@ func (v *Verifier) VerifyContext(ctx context.Context, token string, now time.Tim
 func (v *Verifier) lookupKey(ctx context.Context, kid string, now time.Time) (ed25519.PublicKey, bool) {
 	v.mu.RLock()
 	pub, ok := v.keys[kid]
+	tooSoon := !v.lastRefresh.IsZero() && now.Sub(v.lastRefresh) < v.minRefreshInterval
 	v.mu.RUnlock()
-	if ok || v.provider == nil {
+	if ok || v.provider == nil || tooSoon {
 		return pub, ok
 	}
 
-	v.mu.Lock()
-	defer v.mu.Unlock()
-	if pub, ok = v.keys[kid]; ok {
-		return pub, true
-	}
-	if !v.lastRefresh.IsZero() && now.Sub(v.lastRefresh) < v.minRefreshInterval {
-		return nil, false
-	}
-	v.lastRefresh = now
+	_, err, _ := v.refreshGroup.Do("jwks", func() (any, error) {
+		v.mu.RLock()
+		if _, found := v.keys[kid]; found {
+			v.mu.RUnlock()
+			return nil, nil
+		}
+		if !v.lastRefresh.IsZero() && now.Sub(v.lastRefresh) < v.minRefreshInterval {
+			v.mu.RUnlock()
+			return nil, nil
+		}
+		v.mu.RUnlock()
 
-	rctx, cancel := context.WithTimeout(ctx, 3*time.Second)
-	defer cancel()
-	jwks, err := v.provider.FetchJWKS(rctx)
+		// Perform network I/O outside v.mu so concurrent RLock verifications never stall.
+		// Detach caller cancellation so one aborted request does not fail coalesced waiters.
+		rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+		defer cancel()
+		jwks, fetchErr := v.provider.FetchJWKS(rctx)
+		if fetchErr != nil {
+			return nil, fetchErr
+		}
+
+		parsed := make(map[string]ed25519.PublicKey, len(jwks))
+		for _, jwk := range jwks {
+			if k, p, parseErr := ParseJWK(jwk); parseErr == nil {
+				parsed[k] = p
+			}
+		}
+
+		v.mu.Lock()
+		for k, p := range parsed {
+			v.keys[k] = p
+		}
+		v.lastRefresh = now
+		v.mu.Unlock()
+		return nil, nil
+	})
 	if err != nil {
 		return nil, false
 	}
-	for _, jwk := range jwks {
-		if k, parsed, err := ParseJWK(jwk); err == nil {
-			v.keys[k] = parsed
-		}
-	}
+
+	v.mu.RLock()
 	pub, ok = v.keys[kid]
+	v.mu.RUnlock()
 	return pub, ok
 }
 

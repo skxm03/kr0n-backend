@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/skxm03/kr0n-backend/control-plane/internal/gateway/dynamic/config"
@@ -20,14 +21,57 @@ const (
 	GoogleStateCookie      = "google_oauth_state"
 )
 
-// FrontendURL returns the configured FRONTEND_URL or default "http://localhost:3000",
+var (
+	cfgMu               sync.RWMutex
+	configuredFrontend  string
+	cookieSecureSet     bool
+	configuredSecCookie bool
+)
+
+// Configure sets the gateway-wide FrontendURL and CookieSecure flag from loaded Config.
+func Configure(frontendURL string, cookieSecure bool) {
+	cfgMu.Lock()
+	defer cfgMu.Unlock()
+	configuredFrontend = strings.TrimRight(strings.TrimSpace(frontendURL), "/")
+	configuredSecCookie = cookieSecure
+	cookieSecureSet = true
+}
+
+// ResetConfig clears any explicit Configure() state (intended for tests).
+func ResetConfig() {
+	cfgMu.Lock()
+	defer cfgMu.Unlock()
+	configuredFrontend = ""
+	configuredSecCookie = false
+	cookieSecureSet = false
+}
+
+// FrontendURL returns the configured FrontendURL (or FRONTEND_URL env / default "http://localhost:3000"),
 // ensuring trailing slashes are trimmed.
 func FrontendURL() string {
-	u := strings.TrimSpace(os.Getenv("FRONTEND_URL"))
+	cfgMu.RLock()
+	u := configuredFrontend
+	cfgMu.RUnlock()
+	if u != "" {
+		return u
+	}
+	u = strings.TrimSpace(os.Getenv("FRONTEND_URL"))
 	if u == "" {
 		return DefaultFrontendURL
 	}
 	return strings.TrimRight(u, "/")
+}
+
+// CookieSecure reports whether auth and OAuth cookies should carry the Secure attribute.
+func CookieSecure() bool {
+	cfgMu.RLock()
+	set := cookieSecureSet
+	sec := configuredSecCookie
+	cfgMu.RUnlock()
+	if set {
+		return sec
+	}
+	return strings.HasPrefix(strings.ToLower(FrontendURL()), "https://")
 }
 
 // FrontendRedirectURL constructs a redirect target URL for the given path on the frontend,
@@ -71,12 +115,14 @@ func GitHubAppRedirectHandler(next http.Handler) http.Handler {
 // SetAuthCookies writes HttpOnly, SameSite cookies for access_token and refresh_token,
 // ensuring tokens are never exposed in JavaScript or HTTP response bodies (mitigating XSS).
 func SetAuthCookies(w http.ResponseWriter, accessToken, refreshToken string) {
+	secure := CookieSecure()
 	if accessToken != "" {
 		http.SetCookie(w, &http.Cookie{
 			Name:     AccessTokenCookieName,
 			Value:    accessToken,
 			Path:     "/",
 			HttpOnly: true,
+			Secure:   secure,
 			SameSite: http.SameSiteLaxMode,
 			MaxAge:   900, // 15 minutes default
 		})
@@ -87,6 +133,7 @@ func SetAuthCookies(w http.ResponseWriter, accessToken, refreshToken string) {
 			Value:    refreshToken,
 			Path:     "/",
 			HttpOnly: true,
+			Secure:   secure,
 			SameSite: http.SameSiteLaxMode,
 			MaxAge:   30 * 24 * 3600, // 30 days
 		})
@@ -95,11 +142,13 @@ func SetAuthCookies(w http.ResponseWriter, accessToken, refreshToken string) {
 
 // ClearAuthCookies invalidates access_token and refresh_token cookies upon logout.
 func ClearAuthCookies(w http.ResponseWriter) {
+	secure := CookieSecure()
 	http.SetCookie(w, &http.Cookie{
 		Name:     AccessTokenCookieName,
 		Value:    "",
 		Path:     "/",
 		HttpOnly: true,
+		Secure:   secure,
 		SameSite: http.SameSiteLaxMode,
 		MaxAge:   -1,
 		Expires:  time.Unix(0, 0),
@@ -109,6 +158,7 @@ func ClearAuthCookies(w http.ResponseWriter) {
 		Value:    "",
 		Path:     "/",
 		HttpOnly: true,
+		Secure:   secure,
 		SameSite: http.SameSiteLaxMode,
 		MaxAge:   -1,
 		Expires:  time.Unix(0, 0),
@@ -125,6 +175,7 @@ func ClearVerifierCookie(w http.ResponseWriter, cookieName string) {
 		Value:    "",
 		Path:     "/",
 		HttpOnly: true,
+		Secure:   CookieSecure(),
 		SameSite: http.SameSiteLaxMode,
 		MaxAge:   -1,
 		Expires:  time.Unix(0, 0),
@@ -139,6 +190,7 @@ func SetVerifierCookie(w http.ResponseWriter, cookieName, value string) {
 			Value:    value,
 			Path:     "/",
 			HttpOnly: true,
+			Secure:   CookieSecure(),
 			SameSite: http.SameSiteLaxMode,
 			MaxAge:   600, // 10 minutes
 		})

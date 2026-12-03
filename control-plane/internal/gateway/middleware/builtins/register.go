@@ -16,7 +16,7 @@ func RegisterDefaults(reg *middleware.Registry, deps SharedDeps) error {
 		"request_id":         NewRequestIDFactory(),
 		"recovery":           NewRecoveryFactory(deps),
 		"access_log":         NewAccessLogFactory(deps),
-		"cors":               NewCORSFactory(),
+		"cors":               NewCORSFactory(deps.DefaultCORSOrigins...),
 		"authentication":     NewAuthenticationFactory(deps),
 		"rate_limit":         NewRateLimitFactory(deps),
 		"audit_log":          NewAuditLogFactory(deps),

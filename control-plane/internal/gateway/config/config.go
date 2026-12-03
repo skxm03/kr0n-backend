@@ -18,9 +18,11 @@ type Config struct {
 	JWTAudience       string   `env:"JWT_AUDIENCE" envDefault:"kr0n-api"`
 	RedisAddr         string   `env:"REDIS_ADDR" envDefault:"localhost:6379"`
 	TrustedProxyCIDRs []string `env:"TRUSTED_PROXY_CIDRS"`
-	AuditRabbitMQURL  string   `env:"AUDIT_RABBITMQ_URL"`
-	AuditExchangeName string   `env:"AUDIT_EXCHANGE_NAME"`
-	FrontendURL       string   `env:"FRONTEND_URL" envDefault:"http://localhost:3000"`
+	AuditRabbitMQURL   string   `env:"AUDIT_RABBITMQ_URL"`
+	AuditExchangeName  string   `env:"AUDIT_EXCHANGE_NAME"`
+	FrontendURL        string   `env:"FRONTEND_URL" envDefault:"http://localhost:3000"`
+	CORSAllowedOrigins []string `env:"CORS_ALLOWED_ORIGINS"`
+	CookieSecure       *bool    `env:"COOKIE_SECURE"`
 
 	// Upstream Auth TLS optional overrides
 	AuthGRPCTLSCAFile   string `env:"AUTH_GRPC_TLS_CA_FILE"`

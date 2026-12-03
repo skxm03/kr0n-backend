@@ -140,7 +140,7 @@ func TestManager_MiddlewarePipelineAndReload(t *testing.T) {
 	// Verify updated policy takes effect immediately
 	recV2 := httptest.NewRecorder()
 	reqV2 := httptest.NewRequest("GET", "/api/v1/public", nil)
-	reqV2.Header.Set("Origin", "http://example.com")
+	reqV2.Header.Set("Origin", "http://localhost:3000")
 	mgr.ServeHTTP(recV2, reqV2)
 
 	if recV2.Code != http.StatusOK {

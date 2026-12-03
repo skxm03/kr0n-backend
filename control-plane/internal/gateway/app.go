@@ -28,6 +28,7 @@ import (
 	dynamicwatcher "github.com/skxm03/kr0n-backend/control-plane/internal/gateway/dynamic/watcher"
 	"github.com/skxm03/kr0n-backend/control-plane/internal/gateway/middleware"
 	"github.com/skxm03/kr0n-backend/control-plane/internal/gateway/middleware/builtins"
+	"github.com/skxm03/kr0n-backend/control-plane/internal/gateway/oauth"
 	"github.com/skxm03/kr0n-backend/control-plane/internal/gateway/ratelimit"
 	pkgAudit "github.com/skxm03/kr0n-backend/control-plane/pkg/audit"
 )
@@ -50,6 +51,11 @@ func NewApp(cfg *config.Config) (*App, error) {
 	if cfg == nil || strings.TrimSpace(cfg.GatewayConfigPath) == "" {
 		return nil, errors.New("gateway config is nil or GATEWAY_CONFIG_PATH is not set")
 	}
+	cookieSecure := !isDev || strings.HasPrefix(strings.ToLower(strings.TrimSpace(cfg.FrontendURL)), "https://")
+	if cfg.CookieSecure != nil {
+		cookieSecure = *cfg.CookieSecure
+	}
+	oauth.Configure(cfg.FrontendURL, cookieSecure)
 	configPath := strings.TrimSpace(cfg.GatewayConfigPath)
 	dynCfg, err := dynamicconfig.LoadConfigFile(configPath)
 	if err != nil {
@@ -145,16 +151,21 @@ func NewApp(cfg *config.Config) (*App, error) {
 	}
 
 	// 6. Build Middleware Registry
+	defaultCORSOrigins := append([]string(nil), cfg.CORSAllowedOrigins...)
+	if fe := strings.TrimSpace(cfg.FrontendURL); fe != "" {
+		defaultCORSOrigins = append(defaultCORSOrigins, fe)
+	}
 	mwReg := middleware.NewRegistry()
 	_ = builtins.RegisterDefaults(mwReg, builtins.SharedDeps{
-		Logger:           logger,
-		AuditEmitter:     auditEmitter,
-		Verifier:         verifier,
-		APITokenVerifier: apiTokenVerifier,
-		Limiter:          generalLimiter,
-		RedisClient:      rdb,
-		TrustedProxies:   trustedProxies,
-		MaxBodyBytes:     dynCfg.Gateway.MaxBodyBytes,
+		Logger:             logger,
+		AuditEmitter:       auditEmitter,
+		Verifier:           verifier,
+		APITokenVerifier:   apiTokenVerifier,
+		Limiter:            generalLimiter,
+		RedisClient:        rdb,
+		TrustedProxies:     trustedProxies,
+		MaxBodyBytes:       dynCfg.Gateway.MaxBodyBytes,
+		DefaultCORSOrigins: defaultCORSOrigins,
 	})
 	mwReg.Freeze()
 

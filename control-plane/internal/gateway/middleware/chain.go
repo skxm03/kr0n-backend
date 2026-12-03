@@ -91,12 +91,26 @@ func (c *ChainCompiler) CompileEndpoint(
 	return BuildHandler(baseHandler, chain), nil
 }
 
-// deduplicateMiddleware preserves order while preventing duplicate stateless wrappers.
+// deduplicateMiddleware preserves order while preventing duplicate stateless wrappers
+// and collapsing stacked CORS middlewares into a single entry (keeping the most specific
+// config at the outermost CORS position so preflight OPTIONS uses the intended policy).
 func deduplicateMiddleware(items []MiddlewareItem) []MiddlewareItem {
 	seenStateless := make(map[string]bool)
+	corsIdx := -1
 	var out []MiddlewareItem
 
 	for _, item := range items {
+		if item.Name == "cors" {
+			if corsIdx >= 0 {
+				if len(item.Config) > 0 {
+					out[corsIdx] = item
+				}
+				continue
+			}
+			corsIdx = len(out)
+			out = append(out, item)
+			continue
+		}
 		// Dedup purely stateless global wrappers if config is empty
 		if len(item.Config) == 0 && (item.Name == "request_id" || item.Name == "recovery" || item.Name == "access_log" || item.Name == "authentication" || item.Name == "audit_log") {
 			if seenStateless[item.Name] {

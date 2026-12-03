@@ -3,6 +3,7 @@ package gateway
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -155,6 +156,20 @@ func TestGatewayErrorHandler(t *testing.T) {
 			wantStatus: http.StatusInternalServerError,
 			wantCode:   "INTERNAL_ERROR",
 			wantMsg:    "internal server error",
+		},
+		{
+			name:       "http MaxBytesError mapped to 413",
+			err:        &http.MaxBytesError{Limit: 1024},
+			wantStatus: http.StatusRequestEntityTooLarge,
+			wantCode:   "PAYLOAD_TOO_LARGE",
+			wantMsg:    "request body too large",
+		},
+		{
+			name:       "grpc-gateway wrapped MaxBytesError mapped to 413",
+			err:        status.Error(codes.InvalidArgument, "http: request body too large"),
+			wantStatus: http.StatusRequestEntityTooLarge,
+			wantCode:   "PAYLOAD_TOO_LARGE",
+			wantMsg:    "request body too large",
 		},
 	}
 
@@ -346,8 +361,12 @@ func TestGatewayResponseModifier(t *testing.T) {
 		}
 
 		t.Setenv("FRONTEND_URL", "http://localhost:3000")
-		if err := GatewayResponseModifier(context.Background(), rec, ghResp); err != nil {
-			t.Fatalf("unexpected error: %v", err)
+		if err := GatewayResponseModifier(context.Background(), rec, ghResp); !errors.Is(err, ErrRedirectHandled) {
+			t.Fatalf("expected ErrRedirectHandled, got %v", err)
+		}
+		GatewayErrorHandler(context.Background(), nil, nil, rec, httptest.NewRequest(http.MethodGet, "/api/v1/auth/github/callback", nil), ErrRedirectHandled)
+		if rec.Body.Len() != 0 {
+			t.Fatalf("expected empty body on 302 redirect, got %q", rec.Body.String())
 		}
 
 		if rec.Code != http.StatusFound {
@@ -411,8 +430,12 @@ func TestGatewayResponseModifier(t *testing.T) {
 		}
 
 		t.Setenv("FRONTEND_URL", "http://localhost:3000")
-		if err := GatewayResponseModifier(context.Background(), rec, resp); err != nil {
-			t.Fatalf("unexpected error: %v", err)
+		if err := GatewayResponseModifier(context.Background(), rec, resp); !errors.Is(err, ErrRedirectHandled) {
+			t.Fatalf("expected ErrRedirectHandled, got %v", err)
+		}
+		GatewayErrorHandler(context.Background(), nil, nil, rec, httptest.NewRequest(http.MethodGet, "/api/v1/auth/google/callback", nil), ErrRedirectHandled)
+		if rec.Body.Len() != 0 {
+			t.Fatalf("expected empty body on 302 redirect, got %q", rec.Body.String())
 		}
 
 		if rec.Code != http.StatusFound {

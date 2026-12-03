@@ -25,6 +25,7 @@ func TestRegistry_RegisterAndBuild(t *testing.T) {
 
 	// Build valid middleware
 	mw, err := reg.Build("cors", map[string]any{
+		"allowed_origins":   []any{"http://example.com"},
 		"allow_credentials": true,
 	})
 	if err != nil {

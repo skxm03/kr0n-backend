@@ -93,3 +93,10 @@ func actorTypeFromPrincipal(p domain.Principal) string {
 	}
 	return domain.ActorTypeUser
 }
+
+func requireSessionPrincipal(p domain.Principal) error {
+	if p.Kind == domain.ActorTypeAPIToken {
+		return status.Error(codes.PermissionDenied, "api tokens cannot access session-only endpoints")
+	}
+	return nil
+}

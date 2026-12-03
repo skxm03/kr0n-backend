@@ -180,8 +180,16 @@ func BuildSnapshot(
 		}
 	}
 
-	// 2. Iterate services and compile hierarchical middleware
-	for svcName, svc := range cfg.Services {
+	// 2. Iterate services in deterministic sorted order and compile hierarchical middleware
+	svcNames := make([]string, 0, len(cfg.Services))
+	for svcName := range cfg.Services {
+		svcNames = append(svcNames, svcName)
+	}
+	sort.Strings(svcNames)
+
+	optionsHandled := make(map[string]bool)
+	for _, svcName := range svcNames {
+		svc := cfg.Services[svcName]
 		if !svc.IsEnabled() {
 			continue
 		}
@@ -260,7 +268,6 @@ func BuildSnapshot(
 		}
 
 		// Mount each allowed endpoint with its compiled chain
-		optionsHandled := make(map[string]bool)
 		for _, ep := range endpoints {
 			timeout := ep.Timeout
 			if timeout <= 0 {

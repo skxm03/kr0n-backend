@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"context"
+	"errors"
 	"net"
 	"net/http"
 	"strconv"
@@ -28,6 +29,10 @@ var SetAuthCookies = oauth.SetAuthCookies
 
 // ClearAuthCookies invalidates access_token and refresh_token cookies upon logout.
 var ClearAuthCookies = oauth.ClearAuthCookies
+
+// ErrRedirectHandled signals grpc-gateway's ForwardResponseMessage that the HTTP 302
+// redirect response has already been written and no JSON body should be marshaled.
+var ErrRedirectHandled = errors.New("gateway: redirect response already written")
 
 // NewGatewayServeMux constructs a configured grpc-gateway ServeMux adhering to kr0n conventions:
 // 1. Emits snake_case JSON fields matching current REST DTO contracts.
@@ -83,7 +88,7 @@ func GatewayResponseModifier(ctx context.Context, w http.ResponseWriter, resp pr
 			oauth.HandleOAuthCompletion(w, m.AccessToken, m.RefreshToken, oauth.GitHubVerifierCookie, oauth.GitHubStateCookie)
 			m.AccessToken = ""
 			m.RefreshToken = ""
-			return nil
+			return ErrRedirectHandled
 		case *authv1.StartGoogleOAuthResponse:
 			oauth.SetOAuthFlowCookies(w, oauth.GoogleVerifierCookie, oauth.GoogleStateCookie, m.CodeVerifier, m.State)
 			m.CodeVerifier = ""
@@ -91,7 +96,7 @@ func GatewayResponseModifier(ctx context.Context, w http.ResponseWriter, resp pr
 			oauth.HandleOAuthCompletion(w, m.AccessToken, m.RefreshToken, oauth.GoogleVerifierCookie, oauth.GoogleStateCookie)
 			m.AccessToken = ""
 			m.RefreshToken = ""
-			return nil
+			return ErrRedirectHandled
 		case *authv1.LogoutResponse:
 			ClearAuthCookies(w)
 		}
@@ -176,6 +181,9 @@ func GatewayMetadataAnnotator(trustedProxies []*net.IPNet) func(ctx context.Cont
 
 // GatewayErrorHandler formats gRPC errors into kr0n standard ErrorResponseDTO.
 func GatewayErrorHandler(ctx context.Context, mux *runtime.ServeMux, m runtime.Marshaler, w http.ResponseWriter, r *http.Request, err error) {
+	if errors.Is(err, ErrRedirectHandled) {
+		return
+	}
 	statusCode, msg, errorCode := TranslateGRPCStatus(err)
 	WriteErrorJSON(ctx, w, statusCode, msg, errorCode)
 }

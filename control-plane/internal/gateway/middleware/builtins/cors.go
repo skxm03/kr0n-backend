@@ -1,17 +1,34 @@
 package builtins
 
 import (
+	"errors"
 	"net/http"
 	"strconv"
 	"strings"
 
 	"github.com/skxm03/kr0n-backend/control-plane/internal/gateway/middleware"
+	"github.com/skxm03/kr0n-backend/control-plane/internal/gateway/oauth"
 )
 
 // NewCORSFactory creates a MiddlewareFactory for Cross-Origin Resource Sharing.
-func NewCORSFactory() middleware.MiddlewareFactory {
+// When allowed_origins is not specified in middleware config, it defaults to defaultOrigins
+// (or [oauth.FrontendURL()] if none are supplied). Wildcard "*" with allow_credentials=true
+// is rejected at build time to prevent credentialed cross-origin exfiltration.
+func NewCORSFactory(defaultOrigins ...string) middleware.MiddlewareFactory {
+	var cleanedDefaults []string
+	for _, o := range defaultOrigins {
+		if trimmed := strings.TrimRight(strings.TrimSpace(o), "/"); trimmed != "" {
+			cleanedDefaults = append(cleanedDefaults, trimmed)
+		}
+	}
+
 	return func(cfg map[string]any) (middleware.Middleware, error) {
-		allowedOrigins := []string{"*"}
+		var allowedOrigins []string
+		if len(cleanedDefaults) > 0 {
+			allowedOrigins = append(allowedOrigins, cleanedDefaults...)
+		} else {
+			allowedOrigins = []string{oauth.FrontendURL()}
+		}
 		allowedMethods := []string{"GET", "POST", "PUT", "DELETE", "PATCH", "HEAD", "OPTIONS"}
 		allowedHeaders := []string{"Authorization", "Content-Type", "X-Request-ID", "X-Refresh-Token"}
 		exposedHeaders := []string{"X-Request-ID", "RateLimit-Limit", "RateLimit-Remaining", "Retry-After"}
@@ -23,7 +40,9 @@ func NewCORSFactory() middleware.MiddlewareFactory {
 				allowedOrigins = nil
 				for _, o := range origins {
 					if s, ok := o.(string); ok {
-						allowedOrigins = append(allowedOrigins, strings.TrimSpace(s))
+						if trimmed := strings.TrimRight(strings.TrimSpace(s), "/"); trimmed != "" {
+							allowedOrigins = append(allowedOrigins, trimmed)
+						}
 					}
 				}
 			}
@@ -51,16 +70,23 @@ func NewCORSFactory() middleware.MiddlewareFactory {
 			}
 		}
 
+		hasWildcard := false
+		originsMap := make(map[string]bool, len(allowedOrigins))
+		for _, o := range allowedOrigins {
+			if o == "*" {
+				hasWildcard = true
+			}
+			originsMap[strings.ToLower(o)] = true
+		}
+		if hasWildcard && allowCredentials {
+			return nil, errors.New("cors: wildcard allowed_origins '*' cannot be combined with allow_credentials=true")
+		}
+
 		methodsStr := strings.Join(allowedMethods, ", ")
 		headersStr := strings.Join(allowedHeaders, ", ")
 		exposedStr := strings.Join(exposedHeaders, ", ")
 		maxAgeStr := strconv.Itoa(maxAgeSec)
-		allowAllOrigins := len(allowedOrigins) == 1 && allowedOrigins[0] == "*"
-
-		originsMap := make(map[string]bool)
-		for _, o := range allowedOrigins {
-			originsMap[strings.ToLower(o)] = true
-		}
+		allowAllOrigins := hasWildcard && !allowCredentials
 
 		return func(next http.Handler) http.Handler {
 			return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -73,10 +99,7 @@ func NewCORSFactory() middleware.MiddlewareFactory {
 				matchedOrigin := ""
 				if allowAllOrigins {
 					matchedOrigin = "*"
-					if allowCredentials {
-						matchedOrigin = origin
-					}
-				} else if originsMap[strings.ToLower(origin)] {
+				} else if originsMap[strings.ToLower(strings.TrimRight(origin, "/"))] {
 					matchedOrigin = origin
 				}
 

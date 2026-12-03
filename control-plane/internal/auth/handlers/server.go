@@ -433,6 +433,9 @@ func (s *Server) ChangePassword(ctx context.Context, req *authv1.ChangePasswordR
 	if err != nil {
 		return nil, err
 	}
+	if err := requireSessionPrincipal(p); err != nil {
+		return nil, err
+	}
 	if req.GetCurrentPassword() == "" || req.GetNewPassword() == "" {
 		return nil, status.Error(codes.InvalidArgument, "current_password and new_password are required")
 	}
@@ -469,6 +472,9 @@ func (s *Server) GetMe(ctx context.Context, req *authv1.GetMeRequest) (*authv1.G
 	}
 	p, err := s.ParseCallerPrincipal(ctx, req.GetCaller())
 	if err != nil {
+		return nil, err
+	}
+	if err := requireSessionPrincipal(p); err != nil {
 		return nil, err
 	}
 	if s.regService == nil {
@@ -520,6 +526,9 @@ func (s *Server) ListSessions(ctx context.Context, req *authv1.ListSessionsReque
 	if err != nil {
 		return nil, err
 	}
+	if err := requireSessionPrincipal(p); err != nil {
+		return nil, err
+	}
 	if s.sessionService == nil {
 		return nil, status.Error(codes.Unimplemented, "session service not configured")
 	}
@@ -558,6 +567,9 @@ func (s *Server) RevokeSession(ctx context.Context, req *authv1.RevokeSessionReq
 	}
 	p, err := s.ParseCallerPrincipal(ctx, req.GetCaller())
 	if err != nil {
+		return nil, err
+	}
+	if err := requireSessionPrincipal(p); err != nil {
 		return nil, err
 	}
 	sessionID, err := uuid.Parse(strings.TrimSpace(req.GetSessionId()))

@@ -3,6 +3,7 @@ package gateway
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net"
 	"net/http"
@@ -48,9 +49,17 @@ func WriteErrorJSON(ctx context.Context, w http.ResponseWriter, statusCode int, 
 
 // TranslateGRPCStatus converts a gRPC status error into kr0n standard HTTP status code and error code.
 func TranslateGRPCStatus(err error) (statusCode int, message, code string) {
+	var maxBytesErr *http.MaxBytesError
+	if errors.As(err, &maxBytesErr) {
+		return http.StatusRequestEntityTooLarge, "request body too large", "PAYLOAD_TOO_LARGE"
+	}
+
 	st, ok := status.FromError(err)
 	if !ok {
 		return http.StatusInternalServerError, "internal server error", "INTERNAL_ERROR"
+	}
+	if strings.Contains(st.Message(), "http: request body too large") {
+		return http.StatusRequestEntityTooLarge, "request body too large", "PAYLOAD_TOO_LARGE"
 	}
 
 	// 1. Check for rich error details returned by upstream (e.g. errdetails.ErrorInfo)
