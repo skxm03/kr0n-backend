@@ -19,10 +19,13 @@ import (
 
 	authv1 "github.com/skxm03/kr0n-backend/control-plane/gen/auth/v1"
 	githubv1 "github.com/skxm03/kr0n-backend/control-plane/gen/github/v1"
+	"github.com/skxm03/kr0n-backend/control-plane/internal/github/domain"
 	"github.com/skxm03/kr0n-backend/control-plane/internal/github/handlers"
 	"github.com/skxm03/kr0n-backend/control-plane/internal/github/provider"
 	"github.com/skxm03/kr0n-backend/control-plane/internal/github/service"
 	"github.com/skxm03/kr0n-backend/control-plane/internal/github/webhook"
+	"github.com/skxm03/kr0n-backend/control-plane/pkg/authz"
+	"github.com/skxm03/kr0n-backend/control-plane/pkg/grpcauth"
 )
 
 func TestHandlers_GitHubInstallationAndWebhooks(t *testing.T) {
@@ -281,10 +284,52 @@ func (a *testAuthorizer) grant(userID, orgID string, perms ...string) {
 	}
 }
 
-func (a *testAuthorizer) CheckPermission(ctx context.Context, caller *authv1.CallerPrincipal, orgID, permission string) (bool, error) {
-	if caller == nil {
+func (a *testAuthorizer) CheckPermission(ctx context.Context, p authz.Principal, orgID uuid.UUID, permission string) (bool, error) {
+	if p.UserID == uuid.Nil {
 		return false, nil
 	}
-	key := caller.GetUserId() + ":" + orgID
+	key := p.UserID.String() + ":" + orgID.String()
 	return a.permissions[key][permission], nil
+}
+
+func TestHandlers_GitHubInternalService_VerifyOrgInstallationAndServiceAuth(t *testing.T) {
+	repo := newMockInstallationRepo()
+	orgID := uuid.New()
+	_, _ = repo.UpsertGitHubInstallation(context.Background(), &domain.GitHubInstallation{
+		OrganizationID: orgID,
+		InstallationID: 8801,
+		Status:         "active",
+	})
+
+	svc := service.NewService(service.WithInstallationRepository(repo))
+	srv := handlers.NewServer(svc, handlers.WithServiceAuthConfig(grpcauth.ServiceAuthConfig{
+		Enabled:            true,
+		RequireClientCert:  true,
+		AllowedClientNames: []string{"kr0n-servicemanager"},
+	}))
+
+	// 1. Untrusted caller -> Unauthenticated
+	if _, err := srv.VerifyOrgInstallation(context.Background(), &githubv1.VerifyOrgInstallationRequest{
+		OrgId:          orgID.String(),
+		InstallationId: 8801,
+	}); status.Code(err) != codes.Unauthenticated {
+		t.Fatalf("expected Unauthenticated for untrusted VerifyOrgInstallation, got %v", err)
+	}
+
+	// 2. Trusted caller -> verifies active installation & rejects wrong org
+	trustedCtx := grpcauth.WithTrustedService(context.Background(), "kr0n-servicemanager")
+	resp, err := srv.VerifyOrgInstallation(trustedCtx, &githubv1.VerifyOrgInstallationRequest{
+		OrgId:          orgID.String(),
+		InstallationId: 8801,
+	})
+	if err != nil || !resp.GetActive() {
+		t.Fatalf("expected active=true, got resp=%+v err=%v", resp, err)
+	}
+	wrongOrgResp, err := srv.VerifyOrgInstallation(trustedCtx, &githubv1.VerifyOrgInstallationRequest{
+		OrgId:          uuid.New().String(),
+		InstallationId: 8801,
+	})
+	if err != nil || wrongOrgResp.GetActive() {
+		t.Fatalf("expected active=false for other org, got resp=%+v err=%v", wrongOrgResp, err)
+	}
 }

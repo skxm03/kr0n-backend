@@ -447,3 +447,113 @@ var GitHubService_ServiceDesc = grpc.ServiceDesc{
 	Streams:  []grpc.StreamDesc{},
 	Metadata: "github/v1/github.proto",
 }
+
+const (
+	GitHubInternalService_VerifyOrgInstallation_FullMethodName = "/github.v1.GitHubInternalService/VerifyOrgInstallation"
+)
+
+// GitHubInternalServiceClient is the client API for GitHubInternalService service.
+//
+// For semantics around ctx use and closing/ending streaming RPCs, please refer to https://pkg.go.dev/google.golang.org/grpc/?tab=doc#ClientConn.NewStream.
+//
+// GitHubInternalService is a restricted internal gRPC service for service-to-service verification.
+// It has NO HTTP annotations and is NEVER registered on the public API Gateway.
+type GitHubInternalServiceClient interface {
+	// VerifyOrgInstallation checks whether an active GitHub App installation belongs to org_id.
+	VerifyOrgInstallation(ctx context.Context, in *VerifyOrgInstallationRequest, opts ...grpc.CallOption) (*VerifyOrgInstallationResponse, error)
+}
+
+type gitHubInternalServiceClient struct {
+	cc grpc.ClientConnInterface
+}
+
+func NewGitHubInternalServiceClient(cc grpc.ClientConnInterface) GitHubInternalServiceClient {
+	return &gitHubInternalServiceClient{cc}
+}
+
+func (c *gitHubInternalServiceClient) VerifyOrgInstallation(ctx context.Context, in *VerifyOrgInstallationRequest, opts ...grpc.CallOption) (*VerifyOrgInstallationResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(VerifyOrgInstallationResponse)
+	err := c.cc.Invoke(ctx, GitHubInternalService_VerifyOrgInstallation_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// GitHubInternalServiceServer is the server API for GitHubInternalService service.
+// All implementations must embed UnimplementedGitHubInternalServiceServer
+// for forward compatibility.
+//
+// GitHubInternalService is a restricted internal gRPC service for service-to-service verification.
+// It has NO HTTP annotations and is NEVER registered on the public API Gateway.
+type GitHubInternalServiceServer interface {
+	// VerifyOrgInstallation checks whether an active GitHub App installation belongs to org_id.
+	VerifyOrgInstallation(context.Context, *VerifyOrgInstallationRequest) (*VerifyOrgInstallationResponse, error)
+	mustEmbedUnimplementedGitHubInternalServiceServer()
+}
+
+// UnimplementedGitHubInternalServiceServer must be embedded to have
+// forward compatible implementations.
+//
+// NOTE: this should be embedded by value instead of pointer to avoid a nil
+// pointer dereference when methods are called.
+type UnimplementedGitHubInternalServiceServer struct{}
+
+func (UnimplementedGitHubInternalServiceServer) VerifyOrgInstallation(context.Context, *VerifyOrgInstallationRequest) (*VerifyOrgInstallationResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method VerifyOrgInstallation not implemented")
+}
+func (UnimplementedGitHubInternalServiceServer) mustEmbedUnimplementedGitHubInternalServiceServer() {}
+func (UnimplementedGitHubInternalServiceServer) testEmbeddedByValue()                               {}
+
+// UnsafeGitHubInternalServiceServer may be embedded to opt out of forward compatibility for this service.
+// Use of this interface is not recommended, as added methods to GitHubInternalServiceServer will
+// result in compilation errors.
+type UnsafeGitHubInternalServiceServer interface {
+	mustEmbedUnimplementedGitHubInternalServiceServer()
+}
+
+func RegisterGitHubInternalServiceServer(s grpc.ServiceRegistrar, srv GitHubInternalServiceServer) {
+	// If the following call panics, it indicates UnimplementedGitHubInternalServiceServer was
+	// embedded by pointer and is nil.  This will cause panics if an
+	// unimplemented method is ever invoked, so we test this at initialization
+	// time to prevent it from happening at runtime later due to I/O.
+	if t, ok := srv.(interface{ testEmbeddedByValue() }); ok {
+		t.testEmbeddedByValue()
+	}
+	s.RegisterService(&GitHubInternalService_ServiceDesc, srv)
+}
+
+func _GitHubInternalService_VerifyOrgInstallation_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(VerifyOrgInstallationRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(GitHubInternalServiceServer).VerifyOrgInstallation(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: GitHubInternalService_VerifyOrgInstallation_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(GitHubInternalServiceServer).VerifyOrgInstallation(ctx, req.(*VerifyOrgInstallationRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+// GitHubInternalService_ServiceDesc is the grpc.ServiceDesc for GitHubInternalService service.
+// It's only intended for direct use with grpc.RegisterService,
+// and not to be introspected or modified (even as a copy)
+var GitHubInternalService_ServiceDesc = grpc.ServiceDesc{
+	ServiceName: "github.v1.GitHubInternalService",
+	HandlerType: (*GitHubInternalServiceServer)(nil),
+	Methods: []grpc.MethodDesc{
+		{
+			MethodName: "VerifyOrgInstallation",
+			Handler:    _GitHubInternalService_VerifyOrgInstallation_Handler,
+		},
+	},
+	Streams:  []grpc.StreamDesc{},
+	Metadata: "github/v1/github.proto",
+}

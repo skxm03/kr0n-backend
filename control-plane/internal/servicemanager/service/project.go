@@ -330,3 +330,19 @@ func (s *ProjectService) DeleteProject(ctx context.Context, p domain.Principal, 
 	}
 	return s.repo.DeleteProject(ctx, orgID, projectID)
 }
+
+// VerifyProject checks whether projectID belongs to orgID (internal service-to-service check).
+func (s *ProjectService) VerifyProject(ctx context.Context, orgID, projectID uuid.UUID) (bool, error) {
+	if orgID == uuid.Nil || projectID == uuid.Nil {
+		return false, nil
+	}
+	return s.repo.VerifyProject(ctx, orgID, projectID)
+}
+
+// ProjectExists checks whether projectID exists (internal service-to-service check).
+func (s *ProjectService) ProjectExists(ctx context.Context, projectID uuid.UUID) (bool, error) {
+	if projectID == uuid.Nil {
+		return false, nil
+	}
+	return s.repo.ProjectExists(ctx, projectID)
+}

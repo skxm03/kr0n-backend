@@ -6,10 +6,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
-	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/status"
 
-	authv1 "github.com/skxm03/kr0n-backend/control-plane/gen/auth/v1"
 	servicemanagerv1 "github.com/skxm03/kr0n-backend/control-plane/gen/servicemanager/v1"
 	"github.com/skxm03/kr0n-backend/control-plane/pkg/authz"
 )
@@ -23,7 +20,7 @@ type AuthClientAuthorizer = authz.AuthClientAuthorizer
 // NewAuthClientAuthorizer creates an AuthClientAuthorizer backed by an AuthService gRPC client.
 var NewAuthClientAuthorizer = authz.NewAuthClientAuthorizer
 
-// LocalDBAuthorizer evaluates permissions directly against a Postgres pool (for testdb/monolith mode).
+// LocalDBAuthorizer evaluates permissions directly against a Postgres pool (for single-DB test harnesses).
 type LocalDBAuthorizer = authz.LocalDBAuthorizer
 
 // NewLocalDBAuthorizer creates a LocalDBAuthorizer backed by a pgxpool.Pool.
@@ -35,36 +32,35 @@ type ProjectVerifier interface {
 	ProjectExists(ctx context.Context, projectID uuid.UUID) (bool, error)
 }
 
-// ServiceManagerProjectVerifier verifies projects by calling ServiceManagerService.GetProject over gRPC.
+// ServiceManagerProjectVerifier verifies projects via ServiceManagerInternalService over mTLS gRPC.
 type ServiceManagerProjectVerifier struct {
-	client servicemanagerv1.ServiceManagerServiceClient
+	client servicemanagerv1.ServiceManagerInternalServiceClient
 }
 
-// NewServiceManagerProjectVerifier creates a ServiceManagerProjectVerifier backed by a ServiceManager gRPC client.
-func NewServiceManagerProjectVerifier(client servicemanagerv1.ServiceManagerServiceClient) *ServiceManagerProjectVerifier {
+// NewServiceManagerProjectVerifier creates a ServiceManagerProjectVerifier backed by a ServiceManagerInternalService gRPC client.
+func NewServiceManagerProjectVerifier(client servicemanagerv1.ServiceManagerInternalServiceClient) *ServiceManagerProjectVerifier {
 	return &ServiceManagerProjectVerifier{client: client}
 }
 
 func (v *ServiceManagerProjectVerifier) VerifyProject(ctx context.Context, orgID, projectID uuid.UUID) (bool, error) {
-	_, err := v.client.GetProject(ctx, &servicemanagerv1.GetProjectRequest{
-		Caller: &authv1.CallerPrincipal{
-			Kind: "service",
-		},
+	resp, err := v.client.VerifyProject(ctx, &servicemanagerv1.VerifyProjectRequest{
 		OrgId:     orgID.String(),
 		ProjectId: projectID.String(),
 	})
 	if err != nil {
-		if st, ok := status.FromError(err); ok && (st.Code() == codes.NotFound || st.Code() == codes.PermissionDenied) {
-			return false, nil
-		}
 		return false, err
 	}
-	return true, nil
+	return resp.GetExists(), nil
 }
 
 func (v *ServiceManagerProjectVerifier) ProjectExists(ctx context.Context, projectID uuid.UUID) (bool, error) {
-	// For internal secret resolution without known orgID, internal service credentials verify project existence.
-	return true, nil
+	resp, err := v.client.ProjectExists(ctx, &servicemanagerv1.ProjectExistsRequest{
+		ProjectId: projectID.String(),
+	})
+	if err != nil {
+		return false, err
+	}
+	return resp.GetExists(), nil
 }
 
 // LocalDBProjectVerifier verifies projects against a Postgres pool (for testdb/monolith mode).

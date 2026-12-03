@@ -1403,6 +1403,190 @@ func (x *DeleteProjectResponse) GetMessage() string {
 	return ""
 }
 
+type VerifyProjectRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	OrgId         string                 `protobuf:"bytes,1,opt,name=org_id,json=orgId,proto3" json:"org_id,omitempty"`
+	ProjectId     string                 `protobuf:"bytes,2,opt,name=project_id,json=projectId,proto3" json:"project_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *VerifyProjectRequest) Reset() {
+	*x = VerifyProjectRequest{}
+	mi := &file_servicemanager_v1_servicemanager_proto_msgTypes[18]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *VerifyProjectRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*VerifyProjectRequest) ProtoMessage() {}
+
+func (x *VerifyProjectRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_servicemanager_v1_servicemanager_proto_msgTypes[18]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use VerifyProjectRequest.ProtoReflect.Descriptor instead.
+func (*VerifyProjectRequest) Descriptor() ([]byte, []int) {
+	return file_servicemanager_v1_servicemanager_proto_rawDescGZIP(), []int{18}
+}
+
+func (x *VerifyProjectRequest) GetOrgId() string {
+	if x != nil {
+		return x.OrgId
+	}
+	return ""
+}
+
+func (x *VerifyProjectRequest) GetProjectId() string {
+	if x != nil {
+		return x.ProjectId
+	}
+	return ""
+}
+
+type VerifyProjectResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Exists        bool                   `protobuf:"varint,1,opt,name=exists,proto3" json:"exists,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *VerifyProjectResponse) Reset() {
+	*x = VerifyProjectResponse{}
+	mi := &file_servicemanager_v1_servicemanager_proto_msgTypes[19]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *VerifyProjectResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*VerifyProjectResponse) ProtoMessage() {}
+
+func (x *VerifyProjectResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_servicemanager_v1_servicemanager_proto_msgTypes[19]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use VerifyProjectResponse.ProtoReflect.Descriptor instead.
+func (*VerifyProjectResponse) Descriptor() ([]byte, []int) {
+	return file_servicemanager_v1_servicemanager_proto_rawDescGZIP(), []int{19}
+}
+
+func (x *VerifyProjectResponse) GetExists() bool {
+	if x != nil {
+		return x.Exists
+	}
+	return false
+}
+
+type ProjectExistsRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	ProjectId     string                 `protobuf:"bytes,1,opt,name=project_id,json=projectId,proto3" json:"project_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ProjectExistsRequest) Reset() {
+	*x = ProjectExistsRequest{}
+	mi := &file_servicemanager_v1_servicemanager_proto_msgTypes[20]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ProjectExistsRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ProjectExistsRequest) ProtoMessage() {}
+
+func (x *ProjectExistsRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_servicemanager_v1_servicemanager_proto_msgTypes[20]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ProjectExistsRequest.ProtoReflect.Descriptor instead.
+func (*ProjectExistsRequest) Descriptor() ([]byte, []int) {
+	return file_servicemanager_v1_servicemanager_proto_rawDescGZIP(), []int{20}
+}
+
+func (x *ProjectExistsRequest) GetProjectId() string {
+	if x != nil {
+		return x.ProjectId
+	}
+	return ""
+}
+
+type ProjectExistsResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Exists        bool                   `protobuf:"varint,1,opt,name=exists,proto3" json:"exists,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ProjectExistsResponse) Reset() {
+	*x = ProjectExistsResponse{}
+	mi := &file_servicemanager_v1_servicemanager_proto_msgTypes[21]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ProjectExistsResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ProjectExistsResponse) ProtoMessage() {}
+
+func (x *ProjectExistsResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_servicemanager_v1_servicemanager_proto_msgTypes[21]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ProjectExistsResponse.ProtoReflect.Descriptor instead.
+func (*ProjectExistsResponse) Descriptor() ([]byte, []int) {
+	return file_servicemanager_v1_servicemanager_proto_rawDescGZIP(), []int{21}
+}
+
+func (x *ProjectExistsResponse) GetExists() bool {
+	if x != nil {
+		return x.Exists
+	}
+	return false
+}
+
 var File_servicemanager_v1_servicemanager_proto protoreflect.FileDescriptor
 
 const file_servicemanager_v1_servicemanager_proto_rawDesc = "" +
@@ -1530,7 +1714,18 @@ const file_servicemanager_v1_servicemanager_proto_rawDesc = "" +
 	"\n" +
 	"project_id\x18\x03 \x01(\tR\tprojectId\"1\n" +
 	"\x15DeleteProjectResponse\x12\x18\n" +
-	"\amessage\x18\x01 \x01(\tR\amessage2\xbe\x15\n" +
+	"\amessage\x18\x01 \x01(\tR\amessage\"L\n" +
+	"\x14VerifyProjectRequest\x12\x15\n" +
+	"\x06org_id\x18\x01 \x01(\tR\x05orgId\x12\x1d\n" +
+	"\n" +
+	"project_id\x18\x02 \x01(\tR\tprojectId\"/\n" +
+	"\x15VerifyProjectResponse\x12\x16\n" +
+	"\x06exists\x18\x01 \x01(\bR\x06exists\"5\n" +
+	"\x14ProjectExistsRequest\x12\x1d\n" +
+	"\n" +
+	"project_id\x18\x01 \x01(\tR\tprojectId\"/\n" +
+	"\x15ProjectExistsResponse\x12\x16\n" +
+	"\x06exists\x18\x01 \x01(\bR\x06exists2\xbe\x15\n" +
 	"\x15ServiceManagerService\x12\x95\x03\n" +
 	"\x16ListApplicationPresets\x120.servicemanager.v1.ListApplicationPresetsRequest\x1a1.servicemanager.v1.ListApplicationPresetsResponse\"\x95\x02\x92A\xfa\x01\n" +
 	"\x13Application Presets\x12\"List supported application presets\x1a\xac\x01Returns the catalog of Railpack-aligned application presets (e.g. auto, nextjs, vite, go, python, rust, dockerfile, static) and their default install/build/output settings.b\x10\n" +
@@ -1567,7 +1762,10 @@ const file_servicemanager_v1_servicemanager_proto_rawDesc = "" +
 	"\x19Projects & Build Settings\x12\x0eDelete project\x1arPermanently deletes an organization project and cascades removal of its build settings. Requires `project:delete`.b\x10\n" +
 	"\x0e\n" +
 	"\n" +
-	"BearerAuth\x12\x00\x82\xd3\xe4\x93\x02-*+/api/v1/orgs/{org_id}/projects/{project_id}B\xbd\x06\x92A\xd3\x04\x12\xd6\x01\n" +
+	"BearerAuth\x12\x00\x82\xd3\xe4\x93\x02-*+/api/v1/orgs/{org_id}/projects/{project_id}2\xe7\x01\n" +
+	"\x1dServiceManagerInternalService\x12b\n" +
+	"\rVerifyProject\x12'.servicemanager.v1.VerifyProjectRequest\x1a(.servicemanager.v1.VerifyProjectResponse\x12b\n" +
+	"\rProjectExists\x12'.servicemanager.v1.ProjectExistsRequest\x1a(.servicemanager.v1.ProjectExistsResponseB\xbd\x06\x92A\xd3\x04\x12\xd6\x01\n" +
 	"\x18kr0n Service Manager API\x12wControl-plane microservice for repository-linked Projects, Railpack Application Presets, and toggleable Build Settings.\":\n" +
 	"\x10kr0n engineering\x12&https://github.com/skxm03/kr0n-backend2\x051.0.0\x1a\x0elocalhost:8080*\x01\x012\x10application/json:\x10application/jsonZ^\n" +
 	"\\\n" +
@@ -1589,7 +1787,7 @@ func file_servicemanager_v1_servicemanager_proto_rawDescGZIP() []byte {
 	return file_servicemanager_v1_servicemanager_proto_rawDescData
 }
 
-var file_servicemanager_v1_servicemanager_proto_msgTypes = make([]protoimpl.MessageInfo, 18)
+var file_servicemanager_v1_servicemanager_proto_msgTypes = make([]protoimpl.MessageInfo, 22)
 var file_servicemanager_v1_servicemanager_proto_goTypes = []any{
 	(*ApplicationPresetInfo)(nil),              // 0: servicemanager.v1.ApplicationPresetInfo
 	(*ListApplicationPresetsRequest)(nil),      // 1: servicemanager.v1.ListApplicationPresetsRequest
@@ -1609,28 +1807,32 @@ var file_servicemanager_v1_servicemanager_proto_goTypes = []any{
 	(*UpdateProjectBuildSettingsResponse)(nil), // 15: servicemanager.v1.UpdateProjectBuildSettingsResponse
 	(*DeleteProjectRequest)(nil),               // 16: servicemanager.v1.DeleteProjectRequest
 	(*DeleteProjectResponse)(nil),              // 17: servicemanager.v1.DeleteProjectResponse
-	(*timestamppb.Timestamp)(nil),              // 18: google.protobuf.Timestamp
-	(*v1.CallerPrincipal)(nil),                 // 19: auth.v1.CallerPrincipal
+	(*VerifyProjectRequest)(nil),               // 18: servicemanager.v1.VerifyProjectRequest
+	(*VerifyProjectResponse)(nil),              // 19: servicemanager.v1.VerifyProjectResponse
+	(*ProjectExistsRequest)(nil),               // 20: servicemanager.v1.ProjectExistsRequest
+	(*ProjectExistsResponse)(nil),              // 21: servicemanager.v1.ProjectExistsResponse
+	(*timestamppb.Timestamp)(nil),              // 22: google.protobuf.Timestamp
+	(*v1.CallerPrincipal)(nil),                 // 23: auth.v1.CallerPrincipal
 }
 var file_servicemanager_v1_servicemanager_proto_depIdxs = []int32{
 	0,  // 0: servicemanager.v1.ListApplicationPresetsResponse.presets:type_name -> servicemanager.v1.ApplicationPresetInfo
-	18, // 1: servicemanager.v1.BuildSettingsInfo.updated_at:type_name -> google.protobuf.Timestamp
-	18, // 2: servicemanager.v1.ProjectInfo.created_at:type_name -> google.protobuf.Timestamp
-	18, // 3: servicemanager.v1.ProjectInfo.updated_at:type_name -> google.protobuf.Timestamp
+	22, // 1: servicemanager.v1.BuildSettingsInfo.updated_at:type_name -> google.protobuf.Timestamp
+	22, // 2: servicemanager.v1.ProjectInfo.created_at:type_name -> google.protobuf.Timestamp
+	22, // 3: servicemanager.v1.ProjectInfo.updated_at:type_name -> google.protobuf.Timestamp
 	4,  // 4: servicemanager.v1.ProjectInfo.build_settings:type_name -> servicemanager.v1.BuildSettingsInfo
-	19, // 5: servicemanager.v1.CreateProjectRequest.caller:type_name -> auth.v1.CallerPrincipal
+	23, // 5: servicemanager.v1.CreateProjectRequest.caller:type_name -> auth.v1.CallerPrincipal
 	3,  // 6: servicemanager.v1.CreateProjectRequest.build_settings:type_name -> servicemanager.v1.BuildSettingsInput
 	5,  // 7: servicemanager.v1.CreateProjectResponse.project:type_name -> servicemanager.v1.ProjectInfo
-	19, // 8: servicemanager.v1.ListProjectsRequest.caller:type_name -> auth.v1.CallerPrincipal
+	23, // 8: servicemanager.v1.ListProjectsRequest.caller:type_name -> auth.v1.CallerPrincipal
 	5,  // 9: servicemanager.v1.ListProjectsResponse.projects:type_name -> servicemanager.v1.ProjectInfo
-	19, // 10: servicemanager.v1.GetProjectRequest.caller:type_name -> auth.v1.CallerPrincipal
+	23, // 10: servicemanager.v1.GetProjectRequest.caller:type_name -> auth.v1.CallerPrincipal
 	5,  // 11: servicemanager.v1.GetProjectResponse.project:type_name -> servicemanager.v1.ProjectInfo
-	19, // 12: servicemanager.v1.UpdateProjectRequest.caller:type_name -> auth.v1.CallerPrincipal
+	23, // 12: servicemanager.v1.UpdateProjectRequest.caller:type_name -> auth.v1.CallerPrincipal
 	5,  // 13: servicemanager.v1.UpdateProjectResponse.project:type_name -> servicemanager.v1.ProjectInfo
-	19, // 14: servicemanager.v1.UpdateProjectBuildSettingsRequest.caller:type_name -> auth.v1.CallerPrincipal
+	23, // 14: servicemanager.v1.UpdateProjectBuildSettingsRequest.caller:type_name -> auth.v1.CallerPrincipal
 	3,  // 15: servicemanager.v1.UpdateProjectBuildSettingsRequest.build_settings:type_name -> servicemanager.v1.BuildSettingsInput
 	5,  // 16: servicemanager.v1.UpdateProjectBuildSettingsResponse.project:type_name -> servicemanager.v1.ProjectInfo
-	19, // 17: servicemanager.v1.DeleteProjectRequest.caller:type_name -> auth.v1.CallerPrincipal
+	23, // 17: servicemanager.v1.DeleteProjectRequest.caller:type_name -> auth.v1.CallerPrincipal
 	1,  // 18: servicemanager.v1.ServiceManagerService.ListApplicationPresets:input_type -> servicemanager.v1.ListApplicationPresetsRequest
 	6,  // 19: servicemanager.v1.ServiceManagerService.CreateProject:input_type -> servicemanager.v1.CreateProjectRequest
 	8,  // 20: servicemanager.v1.ServiceManagerService.ListProjects:input_type -> servicemanager.v1.ListProjectsRequest
@@ -1638,15 +1840,19 @@ var file_servicemanager_v1_servicemanager_proto_depIdxs = []int32{
 	12, // 22: servicemanager.v1.ServiceManagerService.UpdateProject:input_type -> servicemanager.v1.UpdateProjectRequest
 	14, // 23: servicemanager.v1.ServiceManagerService.UpdateProjectBuildSettings:input_type -> servicemanager.v1.UpdateProjectBuildSettingsRequest
 	16, // 24: servicemanager.v1.ServiceManagerService.DeleteProject:input_type -> servicemanager.v1.DeleteProjectRequest
-	2,  // 25: servicemanager.v1.ServiceManagerService.ListApplicationPresets:output_type -> servicemanager.v1.ListApplicationPresetsResponse
-	7,  // 26: servicemanager.v1.ServiceManagerService.CreateProject:output_type -> servicemanager.v1.CreateProjectResponse
-	9,  // 27: servicemanager.v1.ServiceManagerService.ListProjects:output_type -> servicemanager.v1.ListProjectsResponse
-	11, // 28: servicemanager.v1.ServiceManagerService.GetProject:output_type -> servicemanager.v1.GetProjectResponse
-	13, // 29: servicemanager.v1.ServiceManagerService.UpdateProject:output_type -> servicemanager.v1.UpdateProjectResponse
-	15, // 30: servicemanager.v1.ServiceManagerService.UpdateProjectBuildSettings:output_type -> servicemanager.v1.UpdateProjectBuildSettingsResponse
-	17, // 31: servicemanager.v1.ServiceManagerService.DeleteProject:output_type -> servicemanager.v1.DeleteProjectResponse
-	25, // [25:32] is the sub-list for method output_type
-	18, // [18:25] is the sub-list for method input_type
+	18, // 25: servicemanager.v1.ServiceManagerInternalService.VerifyProject:input_type -> servicemanager.v1.VerifyProjectRequest
+	20, // 26: servicemanager.v1.ServiceManagerInternalService.ProjectExists:input_type -> servicemanager.v1.ProjectExistsRequest
+	2,  // 27: servicemanager.v1.ServiceManagerService.ListApplicationPresets:output_type -> servicemanager.v1.ListApplicationPresetsResponse
+	7,  // 28: servicemanager.v1.ServiceManagerService.CreateProject:output_type -> servicemanager.v1.CreateProjectResponse
+	9,  // 29: servicemanager.v1.ServiceManagerService.ListProjects:output_type -> servicemanager.v1.ListProjectsResponse
+	11, // 30: servicemanager.v1.ServiceManagerService.GetProject:output_type -> servicemanager.v1.GetProjectResponse
+	13, // 31: servicemanager.v1.ServiceManagerService.UpdateProject:output_type -> servicemanager.v1.UpdateProjectResponse
+	15, // 32: servicemanager.v1.ServiceManagerService.UpdateProjectBuildSettings:output_type -> servicemanager.v1.UpdateProjectBuildSettingsResponse
+	17, // 33: servicemanager.v1.ServiceManagerService.DeleteProject:output_type -> servicemanager.v1.DeleteProjectResponse
+	19, // 34: servicemanager.v1.ServiceManagerInternalService.VerifyProject:output_type -> servicemanager.v1.VerifyProjectResponse
+	21, // 35: servicemanager.v1.ServiceManagerInternalService.ProjectExists:output_type -> servicemanager.v1.ProjectExistsResponse
+	27, // [27:36] is the sub-list for method output_type
+	18, // [18:27] is the sub-list for method input_type
 	18, // [18:18] is the sub-list for extension type_name
 	18, // [18:18] is the sub-list for extension extendee
 	0,  // [0:18] is the sub-list for field type_name
@@ -1663,9 +1869,9 @@ func file_servicemanager_v1_servicemanager_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_servicemanager_v1_servicemanager_proto_rawDesc), len(file_servicemanager_v1_servicemanager_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   18,
+			NumMessages:   22,
 			NumExtensions: 0,
-			NumServices:   1,
+			NumServices:   2,
 		},
 		GoTypes:           file_servicemanager_v1_servicemanager_proto_goTypes,
 		DependencyIndexes: file_servicemanager_v1_servicemanager_proto_depIdxs,

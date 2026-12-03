@@ -733,6 +733,14 @@
         }
       }
     },
+    "v1ProjectExistsResponse": {
+      "type": "object",
+      "properties": {
+        "exists": {
+          "type": "boolean"
+        }
+      }
+    },
     "v1ProjectInfo": {
       "type": "object",
       "properties": {
@@ -810,6 +818,14 @@
       "properties": {
         "project": {
           "$ref": "#/definitions/v1ProjectInfo"
+        }
+      }
+    },
+    "v1VerifyProjectResponse": {
+      "type": "object",
+      "properties": {
+        "exists": {
+          "type": "boolean"
         }
       }
     }

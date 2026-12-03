@@ -3,12 +3,10 @@ package service
 import (
 	"context"
 	"fmt"
-	"strings"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	authv1 "github.com/skxm03/kr0n-backend/control-plane/gen/auth/v1"
 	githubv1 "github.com/skxm03/kr0n-backend/control-plane/gen/github/v1"
 	"github.com/skxm03/kr0n-backend/control-plane/pkg/authz"
 )
@@ -22,7 +20,7 @@ type AuthClientAuthorizer = authz.AuthClientAuthorizer
 // NewAuthClientAuthorizer creates an AuthClientAuthorizer backed by an AuthService gRPC client.
 var NewAuthClientAuthorizer = authz.NewAuthClientAuthorizer
 
-// LocalDBAuthorizer evaluates permissions directly against a Postgres pool (for testdb/monolith mode).
+// LocalDBAuthorizer evaluates permissions directly against a Postgres pool (for single-DB test harnesses).
 type LocalDBAuthorizer = authz.LocalDBAuthorizer
 
 // NewLocalDBAuthorizer creates a LocalDBAuthorizer backed by a pgxpool.Pool.
@@ -33,32 +31,25 @@ type InstallationVerifier interface {
 	VerifyActiveOrgInstallation(ctx context.Context, orgID uuid.UUID, installationID int64) (bool, error)
 }
 
-// GitHubClientInstallationVerifier verifies GitHub installations by calling GitHubService.ListGitHubInstallations over gRPC.
+// GitHubClientInstallationVerifier verifies GitHub installations via GitHubInternalService.VerifyOrgInstallation over mTLS gRPC.
 type GitHubClientInstallationVerifier struct {
-	client githubv1.GitHubServiceClient
+	client githubv1.GitHubInternalServiceClient
 }
 
-// NewGitHubClientInstallationVerifier creates a GitHubClientInstallationVerifier backed by a GitHubService gRPC client.
-func NewGitHubClientInstallationVerifier(client githubv1.GitHubServiceClient) *GitHubClientInstallationVerifier {
+// NewGitHubClientInstallationVerifier creates a GitHubClientInstallationVerifier backed by a GitHubInternalService gRPC client.
+func NewGitHubClientInstallationVerifier(client githubv1.GitHubInternalServiceClient) *GitHubClientInstallationVerifier {
 	return &GitHubClientInstallationVerifier{client: client}
 }
 
 func (v *GitHubClientInstallationVerifier) VerifyActiveOrgInstallation(ctx context.Context, orgID uuid.UUID, installationID int64) (bool, error) {
-	resp, err := v.client.ListGitHubInstallations(ctx, &githubv1.ListGitHubInstallationsRequest{
-		Caller: &authv1.CallerPrincipal{
-			Kind: "service",
-		},
-		OrgId: orgID.String(),
+	resp, err := v.client.VerifyOrgInstallation(ctx, &githubv1.VerifyOrgInstallationRequest{
+		OrgId:          orgID.String(),
+		InstallationId: installationID,
 	})
 	if err != nil {
 		return false, err
 	}
-	for _, inst := range resp.GetInstallations() {
-		if inst.GetInstallationId() == installationID && strings.EqualFold(inst.GetStatus(), "active") {
-			return true, nil
-		}
-	}
-	return false, nil
+	return resp.GetActive(), nil
 }
 
 // LocalDBInstallationVerifier verifies installations against a Postgres pool (for testdb/monolith mode).

@@ -908,6 +908,14 @@
           "type": "string"
         }
       }
+    },
+    "v1VerifyOrgInstallationResponse": {
+      "type": "object",
+      "properties": {
+        "active": {
+          "type": "boolean"
+        }
+      }
     }
   },
   "securityDefinitions": {

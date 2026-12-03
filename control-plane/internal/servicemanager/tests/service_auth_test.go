@@ -50,6 +50,12 @@ func (d dummyProjectRepo) UpdateBuildSettings(_ context.Context, orgID, projectI
 func (d dummyProjectRepo) DeleteProject(_ context.Context, orgID, projectID uuid.UUID) error {
 	return nil
 }
+func (d dummyProjectRepo) VerifyProject(_ context.Context, orgID, projectID uuid.UUID) (bool, error) {
+	return true, nil
+}
+func (d dummyProjectRepo) ProjectExists(_ context.Context, projectID uuid.UUID) (bool, error) {
+	return true, nil
+}
 
 func TestServiceManager_ServiceAuthentication_Enforcement(t *testing.T) {
 	ctx := context.Background()
@@ -125,5 +131,30 @@ func TestServiceManager_ServiceAuthentication_Enforcement(t *testing.T) {
 	}
 	if metaRes.GetProject().GetName() != "Test Project" {
 		t.Fatalf("expected project name 'Test Project', got %q", metaRes.GetProject().GetName())
+	}
+
+	// 5. Internal ServiceManagerInternalService RPCs enforce trusted mTLS boundary
+	projID := uuid.New()
+	if _, err := srv.VerifyProject(ctx, &servicemanagerv1.VerifyProjectRequest{
+		OrgId:     orgID.String(),
+		ProjectId: projID.String(),
+	}); status.Code(err) != codes.Unauthenticated {
+		t.Fatalf("expected Unauthenticated for untrusted VerifyProject, got %v", err)
+	}
+	if _, err := srv.ProjectExists(ctx, &servicemanagerv1.ProjectExistsRequest{
+		ProjectId: projID.String(),
+	}); status.Code(err) != codes.Unauthenticated {
+		t.Fatalf("expected Unauthenticated for untrusted ProjectExists, got %v", err)
+	}
+	if vResp, err := srv.VerifyProject(trustedCtx, &servicemanagerv1.VerifyProjectRequest{
+		OrgId:     orgID.String(),
+		ProjectId: projID.String(),
+	}); err != nil || !vResp.GetExists() {
+		t.Fatalf("expected trusted VerifyProject to succeed with exists=true, got resp=%+v err=%v", vResp, err)
+	}
+	if pResp, err := srv.ProjectExists(trustedCtx, &servicemanagerv1.ProjectExistsRequest{
+		ProjectId: projID.String(),
+	}); err != nil || !pResp.GetExists() {
+		t.Fatalf("expected trusted ProjectExists to succeed with exists=true, got resp=%+v err=%v", pResp, err)
 	}
 }

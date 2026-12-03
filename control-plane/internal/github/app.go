@@ -21,6 +21,7 @@ import (
 	"github.com/skxm03/kr0n-backend/control-plane/internal/github/webhook"
 	"github.com/skxm03/kr0n-backend/control-plane/internal/grpcruntime"
 	pkgAudit "github.com/skxm03/kr0n-backend/control-plane/pkg/audit"
+	"github.com/skxm03/kr0n-backend/control-plane/pkg/authz"
 	"github.com/skxm03/kr0n-backend/control-plane/pkg/grpcauth"
 )
 
@@ -31,22 +32,6 @@ type App struct {
 	authConn     *grpc.ClientConn
 	auditEmitter pkgAudit.Emitter
 	grpcServer   *grpc.Server
-}
-
-type authAuthorizer struct {
-	client authv1.AuthServiceClient
-}
-
-func (a *authAuthorizer) CheckPermission(ctx context.Context, caller *authv1.CallerPrincipal, orgID, permission string) (bool, error) {
-	resp, err := a.client.CheckPermission(ctx, &authv1.CheckPermissionRequest{
-		Caller:     caller,
-		OrgId:      orgID,
-		Permission: permission,
-	})
-	if err != nil {
-		return false, err
-	}
-	return resp.GetAllowed(), nil
 }
 
 type auditEmitterAdapter struct {
@@ -135,7 +120,7 @@ func NewApp(ctx context.Context, cfg *config.Config) (*App, error) {
 	}
 
 	authClient := authv1.NewAuthServiceClient(authConn)
-	authorizer := &authAuthorizer{client: authClient}
+	authorizer := authz.NewAuthClientAuthorizer(authClient)
 
 	var ghClientOpts []client.Option
 	if cfg.HTTPTimeout > 0 {
@@ -181,8 +166,6 @@ func NewApp(ctx context.Context, cfg *config.Config) (*App, error) {
 	)
 	service.WithWebhookHandler(webhookHandler)(svc)
 
-	handler := handlers.NewServer(svc, handlers.WithAuditEmitter(auditEmitter))
-
 	var extraInterceptors []grpc.UnaryServerInterceptor
 	if auditEmitter != nil {
 		extraInterceptors = append(extraInterceptors, pkgAudit.UnaryServerInterceptor(auditEmitter, "github", nil))
@@ -206,8 +189,14 @@ func NewApp(ctx context.Context, cfg *config.Config) (*App, error) {
 		AllowPlaintextTLSMode:  true,
 		AllowedClients:         cfg.AllowedClients,
 		ExtraUnaryInterceptors: extraInterceptors,
-	}, func(srv *grpc.Server, _ grpcauth.ServiceAuthConfig) {
+	}, func(srv *grpc.Server, serviceAuthCfg grpcauth.ServiceAuthConfig) {
+		handler := handlers.NewServer(
+			svc,
+			handlers.WithAuditEmitter(auditEmitter),
+			handlers.WithServiceAuthConfig(serviceAuthCfg),
+		)
 		githubv1.RegisterGitHubServiceServer(srv, handler)
+		githubv1.RegisterGitHubInternalServiceServer(srv, handler)
 	})
 	if err != nil {
 		cleanup()

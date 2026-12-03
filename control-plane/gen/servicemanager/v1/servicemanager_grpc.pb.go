@@ -365,3 +365,154 @@ var ServiceManagerService_ServiceDesc = grpc.ServiceDesc{
 	Streams:  []grpc.StreamDesc{},
 	Metadata: "servicemanager/v1/servicemanager.proto",
 }
+
+const (
+	ServiceManagerInternalService_VerifyProject_FullMethodName = "/servicemanager.v1.ServiceManagerInternalService/VerifyProject"
+	ServiceManagerInternalService_ProjectExists_FullMethodName = "/servicemanager.v1.ServiceManagerInternalService/ProjectExists"
+)
+
+// ServiceManagerInternalServiceClient is the client API for ServiceManagerInternalService service.
+//
+// For semantics around ctx use and closing/ending streaming RPCs, please refer to https://pkg.go.dev/google.golang.org/grpc/?tab=doc#ClientConn.NewStream.
+//
+// ServiceManagerInternalService is a restricted internal gRPC service for service-to-service verification.
+// It has NO HTTP annotations and is NEVER registered on the public API Gateway.
+type ServiceManagerInternalServiceClient interface {
+	// VerifyProject checks whether project_id exists and belongs to org_id.
+	VerifyProject(ctx context.Context, in *VerifyProjectRequest, opts ...grpc.CallOption) (*VerifyProjectResponse, error)
+	// ProjectExists checks whether project_id exists in any organization.
+	ProjectExists(ctx context.Context, in *ProjectExistsRequest, opts ...grpc.CallOption) (*ProjectExistsResponse, error)
+}
+
+type serviceManagerInternalServiceClient struct {
+	cc grpc.ClientConnInterface
+}
+
+func NewServiceManagerInternalServiceClient(cc grpc.ClientConnInterface) ServiceManagerInternalServiceClient {
+	return &serviceManagerInternalServiceClient{cc}
+}
+
+func (c *serviceManagerInternalServiceClient) VerifyProject(ctx context.Context, in *VerifyProjectRequest, opts ...grpc.CallOption) (*VerifyProjectResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(VerifyProjectResponse)
+	err := c.cc.Invoke(ctx, ServiceManagerInternalService_VerifyProject_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *serviceManagerInternalServiceClient) ProjectExists(ctx context.Context, in *ProjectExistsRequest, opts ...grpc.CallOption) (*ProjectExistsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ProjectExistsResponse)
+	err := c.cc.Invoke(ctx, ServiceManagerInternalService_ProjectExists_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// ServiceManagerInternalServiceServer is the server API for ServiceManagerInternalService service.
+// All implementations must embed UnimplementedServiceManagerInternalServiceServer
+// for forward compatibility.
+//
+// ServiceManagerInternalService is a restricted internal gRPC service for service-to-service verification.
+// It has NO HTTP annotations and is NEVER registered on the public API Gateway.
+type ServiceManagerInternalServiceServer interface {
+	// VerifyProject checks whether project_id exists and belongs to org_id.
+	VerifyProject(context.Context, *VerifyProjectRequest) (*VerifyProjectResponse, error)
+	// ProjectExists checks whether project_id exists in any organization.
+	ProjectExists(context.Context, *ProjectExistsRequest) (*ProjectExistsResponse, error)
+	mustEmbedUnimplementedServiceManagerInternalServiceServer()
+}
+
+// UnimplementedServiceManagerInternalServiceServer must be embedded to have
+// forward compatible implementations.
+//
+// NOTE: this should be embedded by value instead of pointer to avoid a nil
+// pointer dereference when methods are called.
+type UnimplementedServiceManagerInternalServiceServer struct{}
+
+func (UnimplementedServiceManagerInternalServiceServer) VerifyProject(context.Context, *VerifyProjectRequest) (*VerifyProjectResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method VerifyProject not implemented")
+}
+func (UnimplementedServiceManagerInternalServiceServer) ProjectExists(context.Context, *ProjectExistsRequest) (*ProjectExistsResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ProjectExists not implemented")
+}
+func (UnimplementedServiceManagerInternalServiceServer) mustEmbedUnimplementedServiceManagerInternalServiceServer() {
+}
+func (UnimplementedServiceManagerInternalServiceServer) testEmbeddedByValue() {}
+
+// UnsafeServiceManagerInternalServiceServer may be embedded to opt out of forward compatibility for this service.
+// Use of this interface is not recommended, as added methods to ServiceManagerInternalServiceServer will
+// result in compilation errors.
+type UnsafeServiceManagerInternalServiceServer interface {
+	mustEmbedUnimplementedServiceManagerInternalServiceServer()
+}
+
+func RegisterServiceManagerInternalServiceServer(s grpc.ServiceRegistrar, srv ServiceManagerInternalServiceServer) {
+	// If the following call panics, it indicates UnimplementedServiceManagerInternalServiceServer was
+	// embedded by pointer and is nil.  This will cause panics if an
+	// unimplemented method is ever invoked, so we test this at initialization
+	// time to prevent it from happening at runtime later due to I/O.
+	if t, ok := srv.(interface{ testEmbeddedByValue() }); ok {
+		t.testEmbeddedByValue()
+	}
+	s.RegisterService(&ServiceManagerInternalService_ServiceDesc, srv)
+}
+
+func _ServiceManagerInternalService_VerifyProject_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(VerifyProjectRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ServiceManagerInternalServiceServer).VerifyProject(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: ServiceManagerInternalService_VerifyProject_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ServiceManagerInternalServiceServer).VerifyProject(ctx, req.(*VerifyProjectRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _ServiceManagerInternalService_ProjectExists_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ProjectExistsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ServiceManagerInternalServiceServer).ProjectExists(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: ServiceManagerInternalService_ProjectExists_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ServiceManagerInternalServiceServer).ProjectExists(ctx, req.(*ProjectExistsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+// ServiceManagerInternalService_ServiceDesc is the grpc.ServiceDesc for ServiceManagerInternalService service.
+// It's only intended for direct use with grpc.RegisterService,
+// and not to be introspected or modified (even as a copy)
+var ServiceManagerInternalService_ServiceDesc = grpc.ServiceDesc{
+	ServiceName: "servicemanager.v1.ServiceManagerInternalService",
+	HandlerType: (*ServiceManagerInternalServiceServer)(nil),
+	Methods: []grpc.MethodDesc{
+		{
+			MethodName: "VerifyProject",
+			Handler:    _ServiceManagerInternalService_VerifyProject_Handler,
+		},
+		{
+			MethodName: "ProjectExists",
+			Handler:    _ServiceManagerInternalService_ProjectExists_Handler,
+		},
+	},
+	Streams:  []grpc.StreamDesc{},
+	Metadata: "servicemanager/v1/servicemanager.proto",
+}

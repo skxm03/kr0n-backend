@@ -178,6 +178,15 @@ service ServiceManagerService {
   }
 }
 
+// ServiceManagerInternalService is a restricted internal gRPC service for service-to-service verification.
+// It has NO HTTP annotations and is NEVER registered on the public API Gateway.
+service ServiceManagerInternalService {
+  // VerifyProject checks whether project_id exists and belongs to org_id.
+  rpc VerifyProject(VerifyProjectRequest) returns (VerifyProjectResponse);
+  // ProjectExists checks whether project_id exists in any organization.
+  rpc ProjectExists(ProjectExistsRequest) returns (ProjectExistsResponse);
+}
+
 message ApplicationPresetInfo {
   string id = 1;
   string display_name = 2;
@@ -323,4 +332,21 @@ message DeleteProjectRequest {
 
 message DeleteProjectResponse {
   string message = 1;
+}
+
+message VerifyProjectRequest {
+  string org_id = 1;
+  string project_id = 2;
+}
+
+message VerifyProjectResponse {
+  bool exists = 1;
+}
+
+message ProjectExistsRequest {
+  string project_id = 1;
+}
+
+message ProjectExistsResponse {
+  bool exists = 1;
 }

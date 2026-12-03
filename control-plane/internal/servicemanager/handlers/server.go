@@ -37,9 +37,10 @@ func WithServiceAuthConfig(cfg grpcauth.ServiceAuthConfig) Option {
 	}
 }
 
-// Server implements servicemanagerv1.ServiceManagerServiceServer.
+// Server implements servicemanagerv1.ServiceManagerServiceServer and ServiceManagerInternalServiceServer.
 type Server struct {
 	servicemanagerv1.UnimplementedServiceManagerServiceServer
+	servicemanagerv1.UnimplementedServiceManagerInternalServiceServer
 	projectService *service.ProjectService
 	auditEmitter   pkgAudit.Emitter
 	serviceAuth    grpcauth.ServiceAuthConfig
@@ -276,6 +277,54 @@ func (s *Server) DeleteProject(ctx context.Context, req *servicemanagerv1.Delete
 	return &servicemanagerv1.DeleteProjectResponse{
 		Message: "project deleted successfully",
 	}, nil
+}
+
+// VerifyProject implements ServiceManagerInternalServiceServer for trusted internal microservices.
+func (s *Server) VerifyProject(ctx context.Context, req *servicemanagerv1.VerifyProjectRequest) (*servicemanagerv1.VerifyProjectResponse, error) {
+	if s.serviceAuth.Enabled && !grpcauth.IsTrustedService(ctx) {
+		return nil, status.Error(codes.Unauthenticated, "trusted service authentication required")
+	}
+	if req == nil {
+		return nil, status.Error(codes.InvalidArgument, "request cannot be nil")
+	}
+	if s.projectService == nil {
+		return nil, status.Error(codes.Unimplemented, "project service not configured")
+	}
+	orgID, err := uuid.Parse(strings.TrimSpace(req.GetOrgId()))
+	if err != nil {
+		return nil, status.Error(codes.InvalidArgument, "invalid org_id")
+	}
+	projectID, err := uuid.Parse(strings.TrimSpace(req.GetProjectId()))
+	if err != nil {
+		return nil, status.Error(codes.InvalidArgument, "invalid project_id")
+	}
+	exists, err := s.projectService.VerifyProject(ctx, orgID, projectID)
+	if err != nil {
+		return nil, mapDomainError(err)
+	}
+	return &servicemanagerv1.VerifyProjectResponse{Exists: exists}, nil
+}
+
+// ProjectExists implements ServiceManagerInternalServiceServer for trusted internal microservices.
+func (s *Server) ProjectExists(ctx context.Context, req *servicemanagerv1.ProjectExistsRequest) (*servicemanagerv1.ProjectExistsResponse, error) {
+	if s.serviceAuth.Enabled && !grpcauth.IsTrustedService(ctx) {
+		return nil, status.Error(codes.Unauthenticated, "trusted service authentication required")
+	}
+	if req == nil {
+		return nil, status.Error(codes.InvalidArgument, "request cannot be nil")
+	}
+	if s.projectService == nil {
+		return nil, status.Error(codes.Unimplemented, "project service not configured")
+	}
+	projectID, err := uuid.Parse(strings.TrimSpace(req.GetProjectId()))
+	if err != nil {
+		return nil, status.Error(codes.InvalidArgument, "invalid project_id")
+	}
+	exists, err := s.projectService.ProjectExists(ctx, projectID)
+	if err != nil {
+		return nil, mapDomainError(err)
+	}
+	return &servicemanagerv1.ProjectExistsResponse{Exists: exists}, nil
 }
 
 func (s *Server) parseOrgCall(ctx context.Context, c *authv1.CallerPrincipal, rawOrgID string) (domain.Principal, uuid.UUID, error) {

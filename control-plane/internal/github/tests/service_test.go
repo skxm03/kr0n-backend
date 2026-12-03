@@ -9,17 +9,16 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
-	authv1 "github.com/skxm03/kr0n-backend/control-plane/gen/auth/v1"
 	"github.com/skxm03/kr0n-backend/control-plane/internal/github/client"
 	"github.com/skxm03/kr0n-backend/control-plane/internal/github/domain"
 	"github.com/skxm03/kr0n-backend/control-plane/internal/github/service"
+	"github.com/skxm03/kr0n-backend/control-plane/pkg/authz"
 )
 
 func TestService_ListRepositories_DelegatesTokenWithPassport(t *testing.T) {
-	orgID := uuid.New().String()
-	parsedOrgID, _ := uuid.Parse(orgID)
-	caller := &authv1.CallerPrincipal{
-		UserId: uuid.New().String(),
+	orgID := uuid.New()
+	caller := authz.Principal{
+		UserID: uuid.New(),
 		Kind:   "user",
 	}
 
@@ -27,7 +26,7 @@ func TestService_ListRepositories_DelegatesTokenWithPassport(t *testing.T) {
 	repo := newMockInstallationRepo()
 	ctx := context.Background()
 	_, _ = repo.UpsertGitHubInstallation(ctx, &domain.GitHubInstallation{
-		OrganizationID: parsedOrgID,
+		OrganizationID: orgID,
 		InstallationID: 9901,
 		Status:         "active",
 	})
@@ -67,18 +66,17 @@ func TestService_Validation_MaliciousInputs(t *testing.T) {
 		service.WithGitHubClient(&mockGitHubClient{}),
 	)
 	ctx := context.Background()
-	caller := &authv1.CallerPrincipal{UserId: uuid.New().String()}
-	orgID := uuid.New().String()
-	parsedOrgID, _ := uuid.Parse(orgID)
+	caller := authz.Principal{UserID: uuid.New(), Kind: "session"}
+	orgID := uuid.New()
 	_, _ = repo.UpsertGitHubInstallation(ctx, &domain.GitHubInstallation{
-		OrganizationID: parsedOrgID,
+		OrganizationID: orgID,
 		InstallationID: 1,
 		Status:         "active",
 	})
 
-	// Invalid Org ID
-	if _, err := svc.ListRepositories(ctx, caller, "not-a-uuid", 1); !errors.Is(err, client.ErrInvalidInput) {
-		t.Fatalf("expected ErrInvalidInput for bad orgID, got %v", err)
+	// Nil Org ID
+	if _, err := svc.ListRepositories(ctx, caller, uuid.Nil, 1); !errors.Is(err, client.ErrInvalidInput) {
+		t.Fatalf("expected ErrInvalidInput for nil orgID, got %v", err)
 	}
 
 	// Path traversal in owner
@@ -107,8 +105,22 @@ func TestService_AuthorizerErrorPropagation(t *testing.T) {
 		service.WithGitHubClient(&mockGitHubClient{}),
 	)
 
-	_, err := svc.ListRepositories(context.Background(), &authv1.CallerPrincipal{}, uuid.New().String(), 1)
+	_, err := svc.ListRepositories(context.Background(), authz.Principal{UserID: uuid.New(), Kind: "session"}, uuid.New(), 1)
 	if status.Code(err) != codes.PermissionDenied {
 		t.Fatalf("expected PermissionDenied, got %v", err)
+	}
+}
+
+func TestService_FailClosedOnEmptyUserID(t *testing.T) {
+	svc := service.NewService(
+		service.WithGitHubApp(newMockGitHubApp("tok")),
+		service.WithInstallationRepository(newMockInstallationRepo()),
+	)
+	orgID := uuid.New()
+	if _, _, err := svc.StartGitHubInstallation(context.Background(), authz.Principal{}, orgID); !errors.Is(err, service.ErrUnauthenticated) {
+		t.Fatalf("expected ErrUnauthenticated for empty UserID in StartGitHubInstallation, got %v", err)
+	}
+	if _, err := svc.CompleteGitHubInstallation(context.Background(), authz.Principal{}, orgID, 123, "any-state"); !errors.Is(err, service.ErrUnauthenticated) {
+		t.Fatalf("expected ErrUnauthenticated for empty UserID in CompleteGitHubInstallation, got %v", err)
 	}
 }

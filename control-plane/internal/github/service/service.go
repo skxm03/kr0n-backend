@@ -11,12 +11,12 @@ import (
 
 	"github.com/google/uuid"
 
-	authv1 "github.com/skxm03/kr0n-backend/control-plane/gen/auth/v1"
 	"github.com/skxm03/kr0n-backend/control-plane/internal/github/client"
 	"github.com/skxm03/kr0n-backend/control-plane/internal/github/domain"
 	"github.com/skxm03/kr0n-backend/control-plane/internal/github/provider"
 	"github.com/skxm03/kr0n-backend/control-plane/internal/github/repository"
 	"github.com/skxm03/kr0n-backend/control-plane/internal/github/webhook"
+	"github.com/skxm03/kr0n-backend/control-plane/pkg/authz"
 )
 
 var (
@@ -25,12 +25,12 @@ var (
 
 	// ErrPermissionDenied indicates caller is not authorized for the requested operation.
 	ErrPermissionDenied = errors.New("permission denied")
+	// ErrUnauthenticated indicates a required authenticated user identity is missing.
+	ErrUnauthenticated = errors.New("authentication required")
 )
 
 // Authorizer checks if caller principal holds the required permission on orgID.
-type Authorizer interface {
-	CheckPermission(ctx context.Context, caller *authv1.CallerPrincipal, orgID string, permission string) (bool, error)
-}
+type Authorizer = authz.Authorizer
 
 // GitHubAppClient defines operations provided by GitHubAppProvider.
 type GitHubAppClient interface {
@@ -98,11 +98,11 @@ func NewService(opts ...Option) *Service {
 	return s
 }
 
-func (s *Service) require(ctx context.Context, caller *authv1.CallerPrincipal, orgID, permission string) error {
+func (s *Service) require(ctx context.Context, p authz.Principal, orgID uuid.UUID, permission string) error {
 	if s.authorizer == nil {
 		return nil
 	}
-	allowed, err := s.authorizer.CheckPermission(ctx, caller, orgID, permission)
+	allowed, err := authz.Can(ctx, s.authorizer, p, orgID, permission)
 	if err != nil {
 		return err
 	}
@@ -112,52 +112,58 @@ func (s *Service) require(ctx context.Context, caller *authv1.CallerPrincipal, o
 	return nil
 }
 
+func (s *Service) requireAny(ctx context.Context, p authz.Principal, orgID uuid.UUID, permissions ...string) error {
+	var lastErr error
+	for _, perm := range permissions {
+		err := s.require(ctx, p, orgID, perm)
+		if err == nil {
+			return nil
+		}
+		if !errors.Is(err, ErrPermissionDenied) {
+			return err
+		}
+		lastErr = err
+	}
+	return lastErr
+}
+
 // StartGitHubInstallation generates a signed installation state token and GitHub App installation URL.
-func (s *Service) StartGitHubInstallation(ctx context.Context, caller *authv1.CallerPrincipal, orgID string) (installURL, state string, err error) {
-	parsedOrgID, err := uuid.Parse(strings.TrimSpace(orgID))
-	if err != nil {
+func (s *Service) StartGitHubInstallation(ctx context.Context, p authz.Principal, orgID uuid.UUID) (installURL, state string, err error) {
+	if orgID == uuid.Nil {
 		return "", "", fmt.Errorf("%w: invalid organization id", client.ErrInvalidInput)
 	}
-	if err := s.require(ctx, caller, orgID, "org:update"); err != nil {
+	if p.UserID == uuid.Nil {
+		return "", "", ErrUnauthenticated
+	}
+	if err := s.require(ctx, p, orgID, "org:update"); err != nil {
 		return "", "", err
 	}
 	if s.ghApp == nil || !s.ghApp.Configured() {
 		return "", "", provider.ErrGitHubAppNotConfigured
 	}
-	var userID uuid.UUID
-	if caller != nil && caller.GetUserId() != "" {
-		userID, _ = uuid.Parse(caller.GetUserId())
-	}
-	if userID == uuid.Nil {
-		userID = uuid.New()
-	}
-	return s.ghApp.StartInstallation(parsedOrgID, userID)
+	return s.ghApp.StartInstallation(orgID, p.UserID)
 }
 
 // CompleteGitHubInstallation verifies state token, fetches installation metadata, and links it to the org.
-func (s *Service) CompleteGitHubInstallation(ctx context.Context, caller *authv1.CallerPrincipal, orgID string, installationID int64, state string) (*domain.GitHubInstallation, error) {
-	parsedOrgID, err := uuid.Parse(strings.TrimSpace(orgID))
-	if err != nil {
+func (s *Service) CompleteGitHubInstallation(ctx context.Context, p authz.Principal, orgID uuid.UUID, installationID int64, state string) (*domain.GitHubInstallation, error) {
+	if orgID == uuid.Nil {
 		return nil, fmt.Errorf("%w: invalid organization id", client.ErrInvalidInput)
 	}
 	if installationID <= 0 {
 		return nil, fmt.Errorf("%w: invalid installation id", client.ErrInvalidInput)
 	}
-	if err := s.require(ctx, caller, orgID, "org:update"); err != nil {
+	if p.UserID == uuid.Nil {
+		return nil, ErrUnauthenticated
+	}
+	if err := s.require(ctx, p, orgID, "org:update"); err != nil {
 		return nil, err
 	}
 	if s.ghApp == nil || !s.ghApp.Configured() {
 		return nil, provider.ErrGitHubAppNotConfigured
 	}
 
-	var userID uuid.UUID
-	if caller != nil && caller.GetUserId() != "" {
-		userID, _ = uuid.Parse(caller.GetUserId())
-	}
-	if userID != uuid.Nil {
-		if err := s.ghApp.VerifyState(state, parsedOrgID, userID); err != nil {
-			return nil, err
-		}
+	if err := s.ghApp.VerifyState(state, orgID, p.UserID); err != nil {
+		return nil, err
 	}
 
 	meta, err := s.ghApp.GetInstallation(ctx, installationID)
@@ -168,13 +174,13 @@ func (s *Service) CompleteGitHubInstallation(ctx context.Context, caller *authv1
 	now := time.Now().UTC()
 	inst := &domain.GitHubInstallation{
 		ID:                  uuid.New(),
-		OrganizationID:      parsedOrgID,
+		OrganizationID:      orgID,
 		InstallationID:      meta.InstallationID,
 		AccountLogin:        meta.AccountLogin,
 		AccountType:         meta.AccountType,
 		RepositorySelection: meta.RepositorySelection,
 		Status:              meta.Status,
-		CreatedByUserID:     userID,
+		CreatedByUserID:     p.UserID,
 		CreatedAt:           now,
 		UpdatedAt:           now,
 	}
@@ -186,36 +192,50 @@ func (s *Service) CompleteGitHubInstallation(ctx context.Context, caller *authv1
 }
 
 // ListGitHubInstallations lists GitHub installations linked to orgID.
-func (s *Service) ListGitHubInstallations(ctx context.Context, caller *authv1.CallerPrincipal, orgID string) ([]domain.GitHubInstallation, error) {
-	parsedOrgID, err := uuid.Parse(strings.TrimSpace(orgID))
-	if err != nil {
+func (s *Service) ListGitHubInstallations(ctx context.Context, p authz.Principal, orgID uuid.UUID) ([]domain.GitHubInstallation, error) {
+	if orgID == uuid.Nil {
 		return nil, fmt.Errorf("%w: invalid organization id", client.ErrInvalidInput)
 	}
-	if err := s.require(ctx, caller, orgID, "service:read"); err != nil {
-		if err2 := s.require(ctx, caller, orgID, "org:read"); err2 != nil {
-			return nil, err
-		}
+	if err := s.requireAny(ctx, p, orgID, "service:read", "org:read"); err != nil {
+		return nil, err
 	}
 	if s.instRepo == nil {
 		return nil, nil
 	}
-	return s.instRepo.ListGitHubInstallations(ctx, parsedOrgID)
+	return s.instRepo.ListGitHubInstallations(ctx, orgID)
+}
+
+// VerifyActiveOrgInstallation checks whether an active installation belongs to orgID (internal service-to-service check).
+func (s *Service) VerifyActiveOrgInstallation(ctx context.Context, orgID uuid.UUID, installationID int64) (bool, error) {
+	if orgID == uuid.Nil || installationID <= 0 {
+		return false, nil
+	}
+	if s.instRepo == nil {
+		return false, nil
+	}
+	inst, err := s.instRepo.GetGitHubInstallationByInstallationID(ctx, installationID)
+	if err != nil {
+		if errors.Is(err, domain.ErrInstallationNotFound) {
+			return false, nil
+		}
+		return false, err
+	}
+	return inst.OrganizationID == orgID && strings.EqualFold(inst.Status, "active"), nil
 }
 
 // DisconnectGitHubInstallation unlinks a GitHub installation from orgID.
-func (s *Service) DisconnectGitHubInstallation(ctx context.Context, caller *authv1.CallerPrincipal, orgID string, installationID int64) error {
-	parsedOrgID, err := uuid.Parse(strings.TrimSpace(orgID))
-	if err != nil {
+func (s *Service) DisconnectGitHubInstallation(ctx context.Context, p authz.Principal, orgID uuid.UUID, installationID int64) error {
+	if orgID == uuid.Nil {
 		return fmt.Errorf("%w: invalid organization id", client.ErrInvalidInput)
 	}
 	if installationID <= 0 {
 		return fmt.Errorf("%w: invalid installation id", client.ErrInvalidInput)
 	}
-	if err := s.require(ctx, caller, orgID, "org:update"); err != nil {
+	if err := s.require(ctx, p, orgID, "org:update"); err != nil {
 		return err
 	}
 	if s.instRepo != nil {
-		if err := s.instRepo.DeleteGitHubInstallation(ctx, parsedOrgID, installationID); err != nil {
+		if err := s.instRepo.DeleteGitHubInstallation(ctx, orgID, installationID); err != nil {
 			return err
 		}
 	}
@@ -226,15 +246,12 @@ func (s *Service) DisconnectGitHubInstallation(ctx context.Context, caller *auth
 }
 
 // GetInstallationToken resolves the installation and mints an ephemeral installation access token.
-func (s *Service) GetInstallationToken(ctx context.Context, caller *authv1.CallerPrincipal, orgID string, installationID int64) (string, int64, time.Time, error) {
-	parsedOrgID, err := uuid.Parse(strings.TrimSpace(orgID))
-	if err != nil {
+func (s *Service) GetInstallationToken(ctx context.Context, p authz.Principal, orgID uuid.UUID, installationID int64) (string, int64, time.Time, error) {
+	if orgID == uuid.Nil {
 		return "", 0, time.Time{}, fmt.Errorf("%w: invalid organization id", client.ErrInvalidInput)
 	}
-	if err := s.require(ctx, caller, orgID, "service:read"); err != nil {
-		if err2 := s.require(ctx, caller, orgID, "org:read"); err2 != nil {
-			return "", 0, time.Time{}, err
-		}
+	if err := s.requireAny(ctx, p, orgID, "service:read", "org:read"); err != nil {
+		return "", 0, time.Time{}, err
 	}
 	if s.ghApp == nil || !s.ghApp.Configured() {
 		return "", 0, time.Time{}, provider.ErrGitHubAppNotConfigured
@@ -245,7 +262,7 @@ func (s *Service) GetInstallationToken(ctx context.Context, caller *authv1.Calle
 		if s.instRepo == nil {
 			return "", 0, time.Time{}, domain.ErrInstallationNotFound
 		}
-		installations, err := s.instRepo.ListGitHubInstallations(ctx, parsedOrgID)
+		installations, err := s.instRepo.ListGitHubInstallations(ctx, orgID)
 		if err != nil {
 			return "", 0, time.Time{}, err
 		}
@@ -263,7 +280,7 @@ func (s *Service) GetInstallationToken(ctx context.Context, caller *authv1.Calle
 		if err != nil {
 			return "", 0, time.Time{}, err
 		}
-		if inst.OrganizationID != parsedOrgID {
+		if inst.OrganizationID != orgID {
 			return "", 0, time.Time{}, domain.ErrInstallationNotFound
 		}
 		if !strings.EqualFold(inst.Status, "active") {
@@ -275,7 +292,7 @@ func (s *Service) GetInstallationToken(ctx context.Context, caller *authv1.Calle
 	if err != nil {
 		if errors.Is(err, domain.ErrInstallationNotFound) || errors.Is(err, provider.ErrInstallationNotFound) {
 			if s.instRepo != nil {
-				_ = s.instRepo.DeleteGitHubInstallation(ctx, parsedOrgID, instID)
+				_ = s.instRepo.DeleteGitHubInstallation(ctx, orgID, instID)
 			}
 			s.ghApp.InvalidateInstallationToken(instID)
 			return "", 0, time.Time{}, domain.ErrInstallationNotFound
@@ -339,8 +356,8 @@ func (s *Service) InvalidateGitHubInstallationToken(installationID int64) {
 }
 
 // ListRepositories retrieves all repositories accessible to the organization's GitHub installation.
-func (s *Service) ListRepositories(ctx context.Context, caller *authv1.CallerPrincipal, orgID string, installationID int64) ([]client.Repository, error) {
-	tok, _, _, err := s.GetInstallationToken(ctx, caller, orgID, installationID)
+func (s *Service) ListRepositories(ctx context.Context, p authz.Principal, orgID uuid.UUID, installationID int64) ([]client.Repository, error) {
+	tok, _, _, err := s.GetInstallationToken(ctx, p, orgID, installationID)
 	if err != nil {
 		return nil, err
 	}
@@ -351,11 +368,11 @@ func (s *Service) ListRepositories(ctx context.Context, caller *authv1.CallerPri
 }
 
 // ListBranches retrieves repository branches for owner/repo.
-func (s *Service) ListBranches(ctx context.Context, caller *authv1.CallerPrincipal, orgID string, installationID int64, owner, repo string) ([]client.Branch, error) {
+func (s *Service) ListBranches(ctx context.Context, p authz.Principal, orgID uuid.UUID, installationID int64, owner, repo string) ([]client.Branch, error) {
 	if err := validateOwnerRepo(owner, repo); err != nil {
 		return nil, err
 	}
-	tok, _, _, err := s.GetInstallationToken(ctx, caller, orgID, installationID)
+	tok, _, _, err := s.GetInstallationToken(ctx, p, orgID, installationID)
 	if err != nil {
 		return nil, err
 	}
@@ -366,7 +383,7 @@ func (s *Service) ListBranches(ctx context.Context, caller *authv1.CallerPrincip
 }
 
 // ListDirectories retrieves canonical directory paths for owner/repo at ref along with detected presets.
-func (s *Service) ListDirectories(ctx context.Context, caller *authv1.CallerPrincipal, orgID string, installationID int64, owner, repo, ref string, targetPath string) (*client.DirectoryDiscoveryResult, error) {
+func (s *Service) ListDirectories(ctx context.Context, p authz.Principal, orgID uuid.UUID, installationID int64, owner, repo, ref string, targetPath string) (*client.DirectoryDiscoveryResult, error) {
 	if err := validateOwnerRepo(owner, repo); err != nil {
 		return nil, err
 	}
@@ -376,7 +393,7 @@ func (s *Service) ListDirectories(ctx context.Context, caller *authv1.CallerPrin
 	if err := validatePath(targetPath); err != nil {
 		return nil, err
 	}
-	tok, _, _, err := s.GetInstallationToken(ctx, caller, orgID, installationID)
+	tok, _, _, err := s.GetInstallationToken(ctx, p, orgID, installationID)
 	if err != nil {
 		return nil, err
 	}

@@ -1581,6 +1581,102 @@ func (x *ListDirectoriesResponse) GetChildren() []*DirectoryEntry {
 	return nil
 }
 
+type VerifyOrgInstallationRequest struct {
+	state          protoimpl.MessageState `protogen:"open.v1"`
+	OrgId          string                 `protobuf:"bytes,1,opt,name=org_id,json=orgId,proto3" json:"org_id,omitempty"`
+	InstallationId int64                  `protobuf:"varint,2,opt,name=installation_id,json=installationId,proto3" json:"installation_id,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
+}
+
+func (x *VerifyOrgInstallationRequest) Reset() {
+	*x = VerifyOrgInstallationRequest{}
+	mi := &file_github_v1_github_proto_msgTypes[23]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *VerifyOrgInstallationRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*VerifyOrgInstallationRequest) ProtoMessage() {}
+
+func (x *VerifyOrgInstallationRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_github_v1_github_proto_msgTypes[23]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use VerifyOrgInstallationRequest.ProtoReflect.Descriptor instead.
+func (*VerifyOrgInstallationRequest) Descriptor() ([]byte, []int) {
+	return file_github_v1_github_proto_rawDescGZIP(), []int{23}
+}
+
+func (x *VerifyOrgInstallationRequest) GetOrgId() string {
+	if x != nil {
+		return x.OrgId
+	}
+	return ""
+}
+
+func (x *VerifyOrgInstallationRequest) GetInstallationId() int64 {
+	if x != nil {
+		return x.InstallationId
+	}
+	return 0
+}
+
+type VerifyOrgInstallationResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Active        bool                   `protobuf:"varint,1,opt,name=active,proto3" json:"active,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *VerifyOrgInstallationResponse) Reset() {
+	*x = VerifyOrgInstallationResponse{}
+	mi := &file_github_v1_github_proto_msgTypes[24]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *VerifyOrgInstallationResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*VerifyOrgInstallationResponse) ProtoMessage() {}
+
+func (x *VerifyOrgInstallationResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_github_v1_github_proto_msgTypes[24]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use VerifyOrgInstallationResponse.ProtoReflect.Descriptor instead.
+func (*VerifyOrgInstallationResponse) Descriptor() ([]byte, []int) {
+	return file_github_v1_github_proto_rawDescGZIP(), []int{24}
+}
+
+func (x *VerifyOrgInstallationResponse) GetActive() bool {
+	if x != nil {
+		return x.Active
+	}
+	return false
+}
+
 var File_github_v1_github_proto protoreflect.FileDescriptor
 
 const file_github_v1_github_proto_rawDesc = "" +
@@ -1709,7 +1805,12 @@ const file_github_v1_github_proto_rawDesc = "" +
 	"\aentries\x18\x02 \x03(\v2\x19.github.v1.DirectoryEntryR\aentries\x12,\n" +
 	"\x04root\x18\x03 \x01(\v2\x18.github.v1.DirectoryNodeR\x04root\x12F\n" +
 	"\x11current_directory\x18\x04 \x01(\v2\x19.github.v1.DirectoryEntryR\x10currentDirectory\x125\n" +
-	"\bchildren\x18\x05 \x03(\v2\x19.github.v1.DirectoryEntryR\bchildren2\xb7\x17\n" +
+	"\bchildren\x18\x05 \x03(\v2\x19.github.v1.DirectoryEntryR\bchildren\"^\n" +
+	"\x1cVerifyOrgInstallationRequest\x12\x15\n" +
+	"\x06org_id\x18\x01 \x01(\tR\x05orgId\x12'\n" +
+	"\x0finstallation_id\x18\x02 \x01(\x03R\x0einstallationId\"7\n" +
+	"\x1dVerifyOrgInstallationResponse\x12\x16\n" +
+	"\x06active\x18\x01 \x01(\bR\x06active2\xb7\x17\n" +
 	"\rGitHubService\x12\x89\x03\n" +
 	"\x17StartGitHubInstallation\x12).github.v1.StartGitHubInstallationRequest\x1a*.github.v1.StartGitHubInstallationResponse\"\x96\x02\x92A\xda\x01\n" +
 	"\x17GitHub App Integrations\x12\x1dStart GitHub App installation\x1a\x8d\x01Initiates the GitHub App installation flow by generating a cryptographically signed HMAC state token and redirect URL. Requires `org:update`.b\x10\n" +
@@ -1747,7 +1848,9 @@ const file_github_v1_github_proto_rawDesc = "" +
 	"\x19GitHub Repositories & VCS\x12#List repository directory structure\x1a\xa6\x01Discovers canonical directory structures (e.g. root '/', monorepo app subdirectories) at a given git commit/ref to assist workspace discovery. Requires `github:read`.b\x10\n" +
 	"\x0e\n" +
 	"\n" +
-	"BearerAuth\x12\x00\x82\xd3\xe4\x93\x02F\x12D/api/v1/orgs/{org_id}/github/repositories/{owner}/{repo}/directoriesB\x88\x06\x92A\xde\x04\x12\xed\x01\n" +
+	"BearerAuth\x12\x00\x82\xd3\xe4\x93\x02F\x12D/api/v1/orgs/{org_id}/github/repositories/{owner}/{repo}/directories2\x83\x01\n" +
+	"\x15GitHubInternalService\x12j\n" +
+	"\x15VerifyOrgInstallation\x12'.github.v1.VerifyOrgInstallationRequest\x1a(.github.v1.VerifyOrgInstallationResponseB\x88\x06\x92A\xde\x04\x12\xed\x01\n" +
 	"\x1bkr0n GitHub VCS Service API\x12\x8a\x01GitHub Version Control System microservice for repository exploration, branch indexing, directory discovery, and GitHub App installations.\":\n" +
 	"\x10kr0n engineering\x12&https://github.com/skxm03/kr0n-backend2\x051.0.0\x1a\x0elocalhost:8080*\x01\x012\x10application/json:\x10application/jsonZ^\n" +
 	"\\\n" +
@@ -1770,7 +1873,7 @@ func file_github_v1_github_proto_rawDescGZIP() []byte {
 	return file_github_v1_github_proto_rawDescData
 }
 
-var file_github_v1_github_proto_msgTypes = make([]protoimpl.MessageInfo, 23)
+var file_github_v1_github_proto_msgTypes = make([]protoimpl.MessageInfo, 25)
 var file_github_v1_github_proto_goTypes = []any{
 	(*GitHubInstallationInfo)(nil),               // 0: github.v1.GitHubInstallationInfo
 	(*StartGitHubInstallationRequest)(nil),       // 1: github.v1.StartGitHubInstallationRequest
@@ -1795,24 +1898,26 @@ var file_github_v1_github_proto_goTypes = []any{
 	(*DirectoryEntry)(nil),                       // 20: github.v1.DirectoryEntry
 	(*DirectoryNode)(nil),                        // 21: github.v1.DirectoryNode
 	(*ListDirectoriesResponse)(nil),              // 22: github.v1.ListDirectoriesResponse
-	(*timestamppb.Timestamp)(nil),                // 23: google.protobuf.Timestamp
-	(*v1.CallerPrincipal)(nil),                   // 24: auth.v1.CallerPrincipal
+	(*VerifyOrgInstallationRequest)(nil),         // 23: github.v1.VerifyOrgInstallationRequest
+	(*VerifyOrgInstallationResponse)(nil),        // 24: github.v1.VerifyOrgInstallationResponse
+	(*timestamppb.Timestamp)(nil),                // 25: google.protobuf.Timestamp
+	(*v1.CallerPrincipal)(nil),                   // 26: auth.v1.CallerPrincipal
 }
 var file_github_v1_github_proto_depIdxs = []int32{
-	23, // 0: github.v1.GitHubInstallationInfo.created_at:type_name -> google.protobuf.Timestamp
-	23, // 1: github.v1.GitHubInstallationInfo.updated_at:type_name -> google.protobuf.Timestamp
-	24, // 2: github.v1.StartGitHubInstallationRequest.caller:type_name -> auth.v1.CallerPrincipal
-	24, // 3: github.v1.CompleteGitHubInstallationRequest.caller:type_name -> auth.v1.CallerPrincipal
+	25, // 0: github.v1.GitHubInstallationInfo.created_at:type_name -> google.protobuf.Timestamp
+	25, // 1: github.v1.GitHubInstallationInfo.updated_at:type_name -> google.protobuf.Timestamp
+	26, // 2: github.v1.StartGitHubInstallationRequest.caller:type_name -> auth.v1.CallerPrincipal
+	26, // 3: github.v1.CompleteGitHubInstallationRequest.caller:type_name -> auth.v1.CallerPrincipal
 	0,  // 4: github.v1.CompleteGitHubInstallationResponse.installation:type_name -> github.v1.GitHubInstallationInfo
-	24, // 5: github.v1.ListGitHubInstallationsRequest.caller:type_name -> auth.v1.CallerPrincipal
+	26, // 5: github.v1.ListGitHubInstallationsRequest.caller:type_name -> auth.v1.CallerPrincipal
 	0,  // 6: github.v1.ListGitHubInstallationsResponse.installations:type_name -> github.v1.GitHubInstallationInfo
-	24, // 7: github.v1.DisconnectGitHubInstallationRequest.caller:type_name -> auth.v1.CallerPrincipal
-	24, // 8: github.v1.GetGitHubInstallationTokenRequest.caller:type_name -> auth.v1.CallerPrincipal
-	24, // 9: github.v1.ListRepositoriesRequest.caller:type_name -> auth.v1.CallerPrincipal
+	26, // 7: github.v1.DisconnectGitHubInstallationRequest.caller:type_name -> auth.v1.CallerPrincipal
+	26, // 8: github.v1.GetGitHubInstallationTokenRequest.caller:type_name -> auth.v1.CallerPrincipal
+	26, // 9: github.v1.ListRepositoriesRequest.caller:type_name -> auth.v1.CallerPrincipal
 	13, // 10: github.v1.ListRepositoriesResponse.repositories:type_name -> github.v1.GitHubRepositoryInfo
-	24, // 11: github.v1.ListBranchesRequest.caller:type_name -> auth.v1.CallerPrincipal
+	26, // 11: github.v1.ListBranchesRequest.caller:type_name -> auth.v1.CallerPrincipal
 	16, // 12: github.v1.ListBranchesResponse.branches:type_name -> github.v1.GitHubBranchInfo
-	24, // 13: github.v1.ListDirectoriesRequest.caller:type_name -> auth.v1.CallerPrincipal
+	26, // 13: github.v1.ListDirectoriesRequest.caller:type_name -> auth.v1.CallerPrincipal
 	21, // 14: github.v1.DirectoryNode.children:type_name -> github.v1.DirectoryNode
 	20, // 15: github.v1.ListDirectoriesResponse.entries:type_name -> github.v1.DirectoryEntry
 	21, // 16: github.v1.ListDirectoriesResponse.root:type_name -> github.v1.DirectoryNode
@@ -1827,17 +1932,19 @@ var file_github_v1_github_proto_depIdxs = []int32{
 	14, // 25: github.v1.GitHubService.ListRepositories:input_type -> github.v1.ListRepositoriesRequest
 	17, // 26: github.v1.GitHubService.ListBranches:input_type -> github.v1.ListBranchesRequest
 	19, // 27: github.v1.GitHubService.ListDirectories:input_type -> github.v1.ListDirectoriesRequest
-	2,  // 28: github.v1.GitHubService.StartGitHubInstallation:output_type -> github.v1.StartGitHubInstallationResponse
-	4,  // 29: github.v1.GitHubService.CompleteGitHubInstallation:output_type -> github.v1.CompleteGitHubInstallationResponse
-	6,  // 30: github.v1.GitHubService.ListGitHubInstallations:output_type -> github.v1.ListGitHubInstallationsResponse
-	8,  // 31: github.v1.GitHubService.DisconnectGitHubInstallation:output_type -> github.v1.DisconnectGitHubInstallationResponse
-	10, // 32: github.v1.GitHubService.GetGitHubInstallationToken:output_type -> github.v1.GetGitHubInstallationTokenResponse
-	12, // 33: github.v1.GitHubService.HandleGitHubWebhook:output_type -> github.v1.HandleGitHubWebhookResponse
-	15, // 34: github.v1.GitHubService.ListRepositories:output_type -> github.v1.ListRepositoriesResponse
-	18, // 35: github.v1.GitHubService.ListBranches:output_type -> github.v1.ListBranchesResponse
-	22, // 36: github.v1.GitHubService.ListDirectories:output_type -> github.v1.ListDirectoriesResponse
-	28, // [28:37] is the sub-list for method output_type
-	19, // [19:28] is the sub-list for method input_type
+	23, // 28: github.v1.GitHubInternalService.VerifyOrgInstallation:input_type -> github.v1.VerifyOrgInstallationRequest
+	2,  // 29: github.v1.GitHubService.StartGitHubInstallation:output_type -> github.v1.StartGitHubInstallationResponse
+	4,  // 30: github.v1.GitHubService.CompleteGitHubInstallation:output_type -> github.v1.CompleteGitHubInstallationResponse
+	6,  // 31: github.v1.GitHubService.ListGitHubInstallations:output_type -> github.v1.ListGitHubInstallationsResponse
+	8,  // 32: github.v1.GitHubService.DisconnectGitHubInstallation:output_type -> github.v1.DisconnectGitHubInstallationResponse
+	10, // 33: github.v1.GitHubService.GetGitHubInstallationToken:output_type -> github.v1.GetGitHubInstallationTokenResponse
+	12, // 34: github.v1.GitHubService.HandleGitHubWebhook:output_type -> github.v1.HandleGitHubWebhookResponse
+	15, // 35: github.v1.GitHubService.ListRepositories:output_type -> github.v1.ListRepositoriesResponse
+	18, // 36: github.v1.GitHubService.ListBranches:output_type -> github.v1.ListBranchesResponse
+	22, // 37: github.v1.GitHubService.ListDirectories:output_type -> github.v1.ListDirectoriesResponse
+	24, // 38: github.v1.GitHubInternalService.VerifyOrgInstallation:output_type -> github.v1.VerifyOrgInstallationResponse
+	29, // [29:39] is the sub-list for method output_type
+	19, // [19:29] is the sub-list for method input_type
 	19, // [19:19] is the sub-list for extension type_name
 	19, // [19:19] is the sub-list for extension extendee
 	0,  // [0:19] is the sub-list for field type_name
@@ -1854,9 +1961,9 @@ func file_github_v1_github_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_github_v1_github_proto_rawDesc), len(file_github_v1_github_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   23,
+			NumMessages:   25,
 			NumExtensions: 0,
-			NumServices:   1,
+			NumServices:   2,
 		},
 		GoTypes:           file_github_v1_github_proto_goTypes,
 		DependencyIndexes: file_github_v1_github_proto_depIdxs,

@@ -19,6 +19,8 @@ import (
 	"github.com/skxm03/kr0n-backend/control-plane/internal/github/service"
 	"github.com/skxm03/kr0n-backend/control-plane/internal/github/webhook"
 	pkgAudit "github.com/skxm03/kr0n-backend/control-plane/pkg/audit"
+	"github.com/skxm03/kr0n-backend/control-plane/pkg/authz"
+	"github.com/skxm03/kr0n-backend/control-plane/pkg/grpcauth"
 )
 
 // Option configures Server.
@@ -31,11 +33,20 @@ func WithAuditEmitter(emitter pkgAudit.Emitter) Option {
 	}
 }
 
-// Server implements githubv1.GitHubServiceServer.
+// WithServiceAuthConfig configures transport authentication policy for the GitHub gRPC server.
+func WithServiceAuthConfig(cfg grpcauth.ServiceAuthConfig) Option {
+	return func(s *Server) {
+		s.serviceAuth = cfg
+	}
+}
+
+// Server implements githubv1.GitHubServiceServer and githubv1.GitHubInternalServiceServer.
 type Server struct {
 	githubv1.UnimplementedGitHubServiceServer
+	githubv1.UnimplementedGitHubInternalServiceServer
 	svc          *service.Service
 	auditEmitter pkgAudit.Emitter
+	serviceAuth  grpcauth.ServiceAuthConfig
 }
 
 // NewServer constructs a new GitHubServiceServer handler instance.
@@ -49,12 +60,23 @@ func NewServer(svc *service.Service, opts ...Option) *Server {
 	return s
 }
 
+func (s *Server) parseOrgCall(ctx context.Context, c *authv1.CallerPrincipal, rawOrgID string) (authz.Principal, uuid.UUID, error) {
+	if s.svc == nil {
+		return authz.Principal{}, uuid.Nil, status.Error(codes.Unimplemented, "github service not configured")
+	}
+	return authz.ParseOrgCall(ctx, s.serviceAuth, c, rawOrgID)
+}
+
 // StartGitHubInstallation generates a signed installation state token and GitHub App installation URL.
 func (s *Server) StartGitHubInstallation(ctx context.Context, req *githubv1.StartGitHubInstallationRequest) (*githubv1.StartGitHubInstallationResponse, error) {
 	if req == nil {
 		return nil, status.Error(codes.InvalidArgument, "request cannot be nil")
 	}
-	url, state, err := s.svc.StartGitHubInstallation(ctx, req.GetCaller(), req.GetOrgId())
+	p, orgID, err := s.parseOrgCall(ctx, req.GetCaller(), req.GetOrgId())
+	if err != nil {
+		return nil, err
+	}
+	url, state, err := s.svc.StartGitHubInstallation(ctx, p, orgID)
 	if err != nil {
 		return nil, mapError(err)
 	}
@@ -69,18 +91,20 @@ func (s *Server) CompleteGitHubInstallation(ctx context.Context, req *githubv1.C
 	if req == nil {
 		return nil, status.Error(codes.InvalidArgument, "request cannot be nil")
 	}
-	inst, err := s.svc.CompleteGitHubInstallation(ctx, req.GetCaller(), req.GetOrgId(), req.GetInstallationId(), req.GetState())
+	p, orgID, err := s.parseOrgCall(ctx, req.GetCaller(), req.GetOrgId())
+	if err != nil {
+		return nil, err
+	}
+	inst, err := s.svc.CompleteGitHubInstallation(ctx, p, orgID, req.GetInstallationId(), req.GetState())
 	if err != nil {
 		return nil, mapError(err)
 	}
 
-	if orgID, parseErr := uuid.Parse(strings.TrimSpace(req.GetOrgId())); parseErr == nil {
-		s.emitAudit(ctx, req.GetCaller(), orgID, pkgAudit.ActionGitHubInstallationConnected, strconv.FormatInt(inst.InstallationID, 10), map[string]any{
-			"installation_id": inst.InstallationID,
-			"account_login":   inst.AccountLogin,
-			"account_type":    inst.AccountType,
-		})
-	}
+	s.emitAudit(ctx, p, orgID, pkgAudit.ActionGitHubInstallationConnected, strconv.FormatInt(inst.InstallationID, 10), map[string]any{
+		"installation_id": inst.InstallationID,
+		"account_login":   inst.AccountLogin,
+		"account_type":    inst.AccountType,
+	})
 
 	return &githubv1.CompleteGitHubInstallationResponse{
 		Installation: toProtoInstallation(inst),
@@ -92,7 +116,11 @@ func (s *Server) ListGitHubInstallations(ctx context.Context, req *githubv1.List
 	if req == nil {
 		return nil, status.Error(codes.InvalidArgument, "request cannot be nil")
 	}
-	list, err := s.svc.ListGitHubInstallations(ctx, req.GetCaller(), req.GetOrgId())
+	p, orgID, err := s.parseOrgCall(ctx, req.GetCaller(), req.GetOrgId())
+	if err != nil {
+		return nil, err
+	}
+	list, err := s.svc.ListGitHubInstallations(ctx, p, orgID)
 	if err != nil {
 		return nil, mapError(err)
 	}
@@ -108,15 +136,17 @@ func (s *Server) DisconnectGitHubInstallation(ctx context.Context, req *githubv1
 	if req == nil {
 		return nil, status.Error(codes.InvalidArgument, "request cannot be nil")
 	}
-	if err := s.svc.DisconnectGitHubInstallation(ctx, req.GetCaller(), req.GetOrgId(), req.GetInstallationId()); err != nil {
+	p, orgID, err := s.parseOrgCall(ctx, req.GetCaller(), req.GetOrgId())
+	if err != nil {
+		return nil, err
+	}
+	if err := s.svc.DisconnectGitHubInstallation(ctx, p, orgID, req.GetInstallationId()); err != nil {
 		return nil, mapError(err)
 	}
 
-	if orgID, parseErr := uuid.Parse(strings.TrimSpace(req.GetOrgId())); parseErr == nil {
-		s.emitAudit(ctx, req.GetCaller(), orgID, pkgAudit.ActionGitHubInstallationDisconnected, strconv.FormatInt(req.GetInstallationId(), 10), map[string]any{
-			"installation_id": req.GetInstallationId(),
-		})
-	}
+	s.emitAudit(ctx, p, orgID, pkgAudit.ActionGitHubInstallationDisconnected, strconv.FormatInt(req.GetInstallationId(), 10), map[string]any{
+		"installation_id": req.GetInstallationId(),
+	})
 
 	return &githubv1.DisconnectGitHubInstallationResponse{Message: "disconnected successfully"}, nil
 }
@@ -126,7 +156,11 @@ func (s *Server) GetGitHubInstallationToken(ctx context.Context, req *githubv1.G
 	if req == nil {
 		return nil, status.Error(codes.InvalidArgument, "request cannot be nil")
 	}
-	tok, instID, exp, err := s.svc.GetInstallationToken(ctx, req.GetCaller(), req.GetOrgId(), req.GetInstallationId())
+	p, orgID, err := s.parseOrgCall(ctx, req.GetCaller(), req.GetOrgId())
+	if err != nil {
+		return nil, err
+	}
+	tok, instID, exp, err := s.svc.GetInstallationToken(ctx, p, orgID, req.GetInstallationId())
 	if err != nil {
 		return nil, mapError(err)
 	}
@@ -137,8 +171,33 @@ func (s *Server) GetGitHubInstallationToken(ctx context.Context, req *githubv1.G
 	}, nil
 }
 
+// VerifyOrgInstallation implements GitHubInternalServiceServer for trusted internal microservices.
+func (s *Server) VerifyOrgInstallation(ctx context.Context, req *githubv1.VerifyOrgInstallationRequest) (*githubv1.VerifyOrgInstallationResponse, error) {
+	if s.serviceAuth.Enabled && !grpcauth.IsTrustedService(ctx) {
+		return nil, status.Error(codes.Unauthenticated, "trusted service authentication required")
+	}
+	if req == nil {
+		return nil, status.Error(codes.InvalidArgument, "request cannot be nil")
+	}
+	if s.svc == nil {
+		return nil, status.Error(codes.Unimplemented, "github service not configured")
+	}
+	orgID, err := uuid.Parse(strings.TrimSpace(req.GetOrgId()))
+	if err != nil {
+		return nil, status.Error(codes.InvalidArgument, "invalid org_id")
+	}
+	active, err := s.svc.VerifyActiveOrgInstallation(ctx, orgID, req.GetInstallationId())
+	if err != nil {
+		return nil, mapError(err)
+	}
+	return &githubv1.VerifyOrgInstallationResponse{Active: active}, nil
+}
+
 // HandleGitHubWebhook processes raw GitHub App webhook deliveries over gRPC.
 func (s *Server) HandleGitHubWebhook(ctx context.Context, req *githubv1.HandleGitHubWebhookRequest) (*githubv1.HandleGitHubWebhookResponse, error) {
+	if s.serviceAuth.Enabled && !grpcauth.IsTrustedService(ctx) {
+		return nil, status.Error(codes.Unauthenticated, "trusted service authentication required")
+	}
 	if req == nil {
 		return nil, status.Error(codes.InvalidArgument, "request cannot be nil")
 	}
@@ -154,8 +213,12 @@ func (s *Server) ListRepositories(ctx context.Context, req *githubv1.ListReposit
 	if req == nil {
 		return nil, status.Error(codes.InvalidArgument, "request cannot be nil")
 	}
+	p, orgID, err := s.parseOrgCall(ctx, req.GetCaller(), req.GetOrgId())
+	if err != nil {
+		return nil, err
+	}
 
-	repos, err := s.svc.ListRepositories(ctx, req.GetCaller(), req.GetOrgId(), req.GetInstallationId())
+	repos, err := s.svc.ListRepositories(ctx, p, orgID, req.GetInstallationId())
 	if err != nil {
 		return nil, mapError(err)
 	}
@@ -184,8 +247,12 @@ func (s *Server) ListBranches(ctx context.Context, req *githubv1.ListBranchesReq
 	if req == nil {
 		return nil, status.Error(codes.InvalidArgument, "request cannot be nil")
 	}
+	p, orgID, err := s.parseOrgCall(ctx, req.GetCaller(), req.GetOrgId())
+	if err != nil {
+		return nil, err
+	}
 
-	branches, err := s.svc.ListBranches(ctx, req.GetCaller(), req.GetOrgId(), req.GetInstallationId(), req.GetOwner(), req.GetRepo())
+	branches, err := s.svc.ListBranches(ctx, p, orgID, req.GetInstallationId(), req.GetOwner(), req.GetRepo())
 	if err != nil {
 		return nil, mapError(err)
 	}
@@ -206,8 +273,12 @@ func (s *Server) ListDirectories(ctx context.Context, req *githubv1.ListDirector
 	if req == nil {
 		return nil, status.Error(codes.InvalidArgument, "request cannot be nil")
 	}
+	p, orgID, err := s.parseOrgCall(ctx, req.GetCaller(), req.GetOrgId())
+	if err != nil {
+		return nil, err
+	}
 
-	res, err := s.svc.ListDirectories(ctx, req.GetCaller(), req.GetOrgId(), req.GetInstallationId(), req.GetOwner(), req.GetRepo(), req.GetRef(), req.GetPath())
+	res, err := s.svc.ListDirectories(ctx, p, orgID, req.GetInstallationId(), req.GetOwner(), req.GetRepo(), req.GetRef(), req.GetPath())
 	if err != nil {
 		return nil, mapError(err)
 	}
@@ -322,7 +393,8 @@ func mapError(err error) error {
 	case errors.Is(err, provider.ErrGitHubAppNotConfigured):
 		return status.Error(codes.FailedPrecondition, err.Error())
 
-	case errors.Is(err, webhook.ErrMissingSignature),
+	case errors.Is(err, service.ErrUnauthenticated),
+		errors.Is(err, webhook.ErrMissingSignature),
 		errors.Is(err, webhook.ErrInvalidSignature),
 		errors.Is(err, client.ErrUnauthorized):
 		return status.Error(codes.Unauthenticated, err.Error())
@@ -342,19 +414,18 @@ func mapError(err error) error {
 	}
 }
 
-func (s *Server) emitAudit(ctx context.Context, caller *authv1.CallerPrincipal, orgID uuid.UUID, action pkgAudit.Action, resourceID string, meta map[string]any) {
+func (s *Server) emitAudit(ctx context.Context, p authz.Principal, orgID uuid.UUID, action pkgAudit.Action, resourceID string, meta map[string]any) {
 	if s.auditEmitter == nil {
 		return
 	}
 	actorType := pkgAudit.ActorTypeUser
+	if p.Kind == pkgAudit.ActorTypeAPIToken {
+		actorType = pkgAudit.ActorTypeAPIToken
+	}
 	var actorUserID *uuid.UUID
-	if caller != nil {
-		if uid, err := uuid.Parse(strings.TrimSpace(caller.GetUserId())); err == nil {
-			actorUserID = &uid
-		}
-		if caller.GetKind() == pkgAudit.ActorTypeAPIToken {
-			actorType = pkgAudit.ActorTypeAPIToken
-		}
+	if p.UserID != uuid.Nil {
+		uid := p.UserID
+		actorUserID = &uid
 	}
 	clientCtx := pkgAudit.ExtractClientContext(ctx)
 	_ = s.auditEmitter.Emit(ctx, pkgAudit.Event{

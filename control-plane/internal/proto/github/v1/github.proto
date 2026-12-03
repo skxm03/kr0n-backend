@@ -183,6 +183,13 @@ service GitHubService {
   }
 }
 
+// GitHubInternalService is a restricted internal gRPC service for service-to-service verification.
+// It has NO HTTP annotations and is NEVER registered on the public API Gateway.
+service GitHubInternalService {
+  // VerifyOrgInstallation checks whether an active GitHub App installation belongs to org_id.
+  rpc VerifyOrgInstallation(VerifyOrgInstallationRequest) returns (VerifyOrgInstallationResponse);
+}
+
 message GitHubInstallationInfo {
   string id = 1;
   string org_id = 2;
@@ -341,4 +348,13 @@ message ListDirectoriesResponse {
   DirectoryNode root = 3;
   DirectoryEntry current_directory = 4;
   repeated DirectoryEntry children = 5;
+}
+
+message VerifyOrgInstallationRequest {
+  string org_id = 1;
+  int64 installation_id = 2;
+}
+
+message VerifyOrgInstallationResponse {
+  bool active = 1;
 }

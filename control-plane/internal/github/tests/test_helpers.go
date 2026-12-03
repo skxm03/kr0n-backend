@@ -9,10 +9,10 @@ import (
 
 	"github.com/google/uuid"
 
-	authv1 "github.com/skxm03/kr0n-backend/control-plane/gen/auth/v1"
 	"github.com/skxm03/kr0n-backend/control-plane/internal/github/client"
 	"github.com/skxm03/kr0n-backend/control-plane/internal/github/domain"
 	"github.com/skxm03/kr0n-backend/control-plane/internal/github/provider"
+	"github.com/skxm03/kr0n-backend/control-plane/pkg/authz"
 )
 
 type mockAuthorizer struct {
@@ -20,7 +20,7 @@ type mockAuthorizer struct {
 	err     error
 }
 
-func (m *mockAuthorizer) CheckPermission(ctx context.Context, caller *authv1.CallerPrincipal, orgID, permission string) (bool, error) {
+func (m *mockAuthorizer) CheckPermission(ctx context.Context, p authz.Principal, orgID uuid.UUID, permission string) (bool, error) {
 	if m.err != nil {
 		return false, m.err
 	}

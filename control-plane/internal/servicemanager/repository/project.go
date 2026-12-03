@@ -36,6 +36,8 @@ type ProjectRepository interface {
 	UpdateProject(ctx context.Context, mut UpdateProjectMutation) (*domain.Project, error)
 	UpdateBuildSettings(ctx context.Context, orgID, projectID uuid.UUID, expectedRevision int64, bs domain.BuildSettings) (*domain.Project, error)
 	DeleteProject(ctx context.Context, orgID, projectID uuid.UUID) error
+	VerifyProject(ctx context.Context, orgID, projectID uuid.UUID) (bool, error)
+	ProjectExists(ctx context.Context, projectID uuid.UUID) (bool, error)
 }
 
 // PostgresProjectRepository implements ProjectRepository using PostgreSQL.
@@ -345,4 +347,34 @@ func (r *PostgresProjectRepository) DeleteProject(ctx context.Context, orgID, pr
 		return domain.ErrProjectNotFound
 	}
 	return nil
+}
+
+// VerifyProject reports whether projectID exists and belongs to orgID.
+func (r *PostgresProjectRepository) VerifyProject(ctx context.Context, orgID, projectID uuid.UUID) (bool, error) {
+	var exists bool
+	err := r.pool.QueryRow(ctx, `
+		SELECT EXISTS (
+			SELECT 1 FROM projects
+			WHERE organization_id = $1 AND id = $2
+		);
+	`, orgID, projectID).Scan(&exists)
+	if err != nil {
+		return false, fmt.Errorf("verify project: %w", err)
+	}
+	return exists, nil
+}
+
+// ProjectExists reports whether projectID exists in any organization.
+func (r *PostgresProjectRepository) ProjectExists(ctx context.Context, projectID uuid.UUID) (bool, error) {
+	var exists bool
+	err := r.pool.QueryRow(ctx, `
+		SELECT EXISTS (
+			SELECT 1 FROM projects
+			WHERE id = $1
+		);
+	`, projectID).Scan(&exists)
+	if err != nil {
+		return false, fmt.Errorf("check project exists: %w", err)
+	}
+	return exists, nil
 }

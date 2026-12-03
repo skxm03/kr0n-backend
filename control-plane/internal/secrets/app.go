@@ -7,7 +7,9 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"google.golang.org/grpc"
 
+	authv1 "github.com/skxm03/kr0n-backend/control-plane/gen/auth/v1"
 	secretsv1 "github.com/skxm03/kr0n-backend/control-plane/gen/secrets/v1"
+	servicemanagerv1 "github.com/skxm03/kr0n-backend/control-plane/gen/servicemanager/v1"
 	"github.com/skxm03/kr0n-backend/control-plane/internal/database"
 	"github.com/skxm03/kr0n-backend/control-plane/internal/grpcruntime"
 	"github.com/skxm03/kr0n-backend/control-plane/internal/secrets/config"
@@ -16,6 +18,7 @@ import (
 	"github.com/skxm03/kr0n-backend/control-plane/internal/secrets/repository"
 	"github.com/skxm03/kr0n-backend/control-plane/internal/secrets/service"
 	pkgAudit "github.com/skxm03/kr0n-backend/control-plane/pkg/audit"
+	"github.com/skxm03/kr0n-backend/control-plane/pkg/authz"
 	"github.com/skxm03/kr0n-backend/control-plane/pkg/grpcauth"
 )
 
@@ -23,19 +26,62 @@ import (
 type App struct {
 	cfg          *config.Config
 	dbPool       *pgxpool.Pool
+	authConn     *grpc.ClientConn
+	smConn       *grpc.ClientConn
 	auditEmitter pkgAudit.Emitter
 	grpcServer   *grpc.Server
 }
 
-// NewApp wires the PostgreSQL pool, Master KEK KeyManager, RabbitMQ audit emitter, SecretsService, and gRPC server.
+// NewApp wires the PostgreSQL pool, Master KEK KeyManager, upstream mTLS gRPC clients (Auth & ServiceManager), audit emitter, SecretsService, and gRPC server.
 func NewApp(ctx context.Context, cfg *config.Config) (*App, error) {
 	dbPool, err := database.NewPostgresPool(ctx, cfg.DatabaseURL)
 	if err != nil {
 		return nil, err
 	}
 
+	tlsEnabled := cfg.TLSCertFile != "" && cfg.TLSKeyFile != ""
+	caFile := cfg.EffectiveClientCAFile()
+
+	authCreds, err := grpcruntime.NewDialCredentials(grpcruntime.ClientTLSConfig{
+		Enabled:    tlsEnabled,
+		CertFile:   cfg.TLSCertFile,
+		KeyFile:    cfg.TLSKeyFile,
+		CAFile:     caFile,
+		ServerName: cfg.AuthGRPCServerName,
+	})
+	if err != nil {
+		dbPool.Close()
+		return nil, fmt.Errorf("build secrets auth dial creds: %w", err)
+	}
+	authConn, err := grpc.NewClient(cfg.AuthGRPCAddr, grpc.WithTransportCredentials(authCreds))
+	if err != nil {
+		dbPool.Close()
+		return nil, fmt.Errorf("dial auth service (%s): %w", cfg.AuthGRPCAddr, err)
+	}
+
+	smCreds, err := grpcruntime.NewDialCredentials(grpcruntime.ClientTLSConfig{
+		Enabled:    tlsEnabled,
+		CertFile:   cfg.TLSCertFile,
+		KeyFile:    cfg.TLSKeyFile,
+		CAFile:     caFile,
+		ServerName: cfg.ServiceManagerGRPCServerName,
+	})
+	if err != nil {
+		_ = authConn.Close()
+		dbPool.Close()
+		return nil, fmt.Errorf("build secrets servicemanager dial creds: %w", err)
+	}
+	smConn, err := grpc.NewClient(cfg.ServiceManagerGRPCAddr, grpc.WithTransportCredentials(smCreds))
+	if err != nil {
+		_ = authConn.Close()
+		dbPool.Close()
+		return nil, fmt.Errorf("dial servicemanager service (%s): %w", cfg.ServiceManagerGRPCAddr, err)
+	}
+
 	auditEmitter, err := grpcruntime.InitAuditEmitter("secrets", cfg.AuditRabbitMQURL, cfg.AuditExchangeName)
 	if err != nil {
+		_ = smConn.Close()
+		_ = authConn.Close()
 		dbPool.Close()
 		return nil, err
 	}
@@ -44,6 +90,8 @@ func NewApp(ctx context.Context, cfg *config.Config) (*App, error) {
 		if auditEmitter != nil {
 			_ = auditEmitter.Close()
 		}
+		_ = smConn.Close()
+		_ = authConn.Close()
 		dbPool.Close()
 	}
 
@@ -54,8 +102,8 @@ func NewApp(ctx context.Context, cfg *config.Config) (*App, error) {
 	}
 
 	secretsRepo := repository.NewPostgresSecretsRepository(dbPool)
-	authorizer := service.NewLocalDBAuthorizer(dbPool)
-	projectVerifier := service.NewLocalDBProjectVerifier(dbPool)
+	authorizer := authz.NewAuthClientAuthorizer(authv1.NewAuthServiceClient(authConn))
+	projectVerifier := service.NewServiceManagerProjectVerifier(servicemanagerv1.NewServiceManagerInternalServiceClient(smConn))
 	vaultCipher := crypto.NewEnvelopeCipher(keyManager)
 	secretsSvc := service.NewSecretsService(
 		secretsRepo,
@@ -69,7 +117,7 @@ func NewApp(ctx context.Context, cfg *config.Config) (*App, error) {
 		Env:            cfg.Env,
 		TLSCertFile:    cfg.TLSCertFile,
 		TLSKeyFile:     cfg.TLSKeyFile,
-		ClientCAFile:   cfg.EffectiveClientCAFile(),
+		ClientCAFile:   caFile,
 		AllowedClients: cfg.AllowedClients,
 	}, func(srv *grpc.Server, serviceAuthCfg grpcauth.ServiceAuthConfig) {
 		grpcHandler := handlers.NewServer(
@@ -88,6 +136,8 @@ func NewApp(ctx context.Context, cfg *config.Config) (*App, error) {
 	return &App{
 		cfg:          cfg,
 		dbPool:       dbPool,
+		authConn:     authConn,
+		smConn:       smConn,
 		auditEmitter: auditEmitter,
 		grpcServer:   grpcServer,
 	}, nil
@@ -96,6 +146,12 @@ func NewApp(ctx context.Context, cfg *config.Config) (*App, error) {
 // Run starts the Secrets gRPC server and blocks until ctx is canceled.
 func (a *App) Run(ctx context.Context) error {
 	defer a.dbPool.Close()
+	if a.smConn != nil {
+		defer a.smConn.Close()
+	}
+	if a.authConn != nil {
+		defer a.authConn.Close()
+	}
 	if a.auditEmitter != nil {
 		defer a.auditEmitter.Close()
 	}

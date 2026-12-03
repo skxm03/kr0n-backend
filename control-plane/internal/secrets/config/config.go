@@ -11,18 +11,22 @@ import (
 
 // Config holds configuration for the dedicated Secrets & Vault microservice.
 type Config struct {
-	Env                  string   `env:"KR0N_ENV" envDefault:"dev"`
-	DatabaseURL          string   `env:"DATABASE_URL"`
-	GRPCAddr             string   `env:"SECRETS_GRPC_ADDR" envDefault:"127.0.0.1:50054"`
-	AuditRabbitMQURL     string   `env:"AUDIT_RABBITMQ_URL"`
-	AuditExchangeName    string   `env:"AUDIT_EXCHANGE_NAME" envDefault:"audit.events"`
-	TLSCertFile          string   `env:"SECRETS_GRPC_TLS_CERT_FILE"`
-	TLSKeyFile           string   `env:"SECRETS_GRPC_TLS_KEY_FILE"`
-	ClientCAFile         string   `env:"SECRETS_GRPC_CLIENT_CA_FILE"`
-	FallbackClientCAFile string   `env:"AUTH_GRPC_CLIENT_CA_FILE"`
-	AllowedClients       []string `env:"SECRETS_GRPC_ALLOWED_CLIENTS" envDefault:"kr0n-gateway,gateway"`
-	MasterKEKPath        string   `env:"SECRETS_MASTER_KEK_PATH" envDefault:"keys/kr0n-kek.key"`
-	MasterKEKVersion     int      `env:"SECRETS_MASTER_KEK_VERSION" envDefault:"1"`
+	Env                          string   `env:"KR0N_ENV" envDefault:"dev"`
+	DatabaseURL                  string   `env:"DATABASE_URL"`
+	GRPCAddr                     string   `env:"SECRETS_GRPC_ADDR" envDefault:"127.0.0.1:50054"`
+	AuthGRPCAddr                 string   `env:"AUTH_GRPC_ADDR" envDefault:"127.0.0.1:50051"`
+	AuthGRPCServerName           string   `env:"AUTH_GRPC_SERVER_NAME" envDefault:"auth.internal"`
+	ServiceManagerGRPCAddr       string   `env:"SERVICEMANAGER_GRPC_ADDR" envDefault:"127.0.0.1:50053"`
+	ServiceManagerGRPCServerName string   `env:"SERVICEMANAGER_GRPC_SERVER_NAME" envDefault:"servicemanager.internal"`
+	AuditRabbitMQURL             string   `env:"AUDIT_RABBITMQ_URL"`
+	AuditExchangeName            string   `env:"AUDIT_EXCHANGE_NAME" envDefault:"audit.events"`
+	TLSCertFile                  string   `env:"SECRETS_GRPC_TLS_CERT_FILE"`
+	TLSKeyFile                   string   `env:"SECRETS_GRPC_TLS_KEY_FILE"`
+	ClientCAFile                 string   `env:"SECRETS_GRPC_CLIENT_CA_FILE"`
+	FallbackClientCAFile         string   `env:"AUTH_GRPC_CLIENT_CA_FILE"`
+	AllowedClients               []string `env:"SECRETS_GRPC_ALLOWED_CLIENTS" envDefault:"kr0n-gateway,gateway"`
+	MasterKEKPath                string   `env:"SECRETS_MASTER_KEK_PATH" envDefault:"keys/kr0n-kek.key"`
+	MasterKEKVersion             int      `env:"SECRETS_MASTER_KEK_VERSION" envDefault:"1"`
 }
 
 // EffectiveClientCAFile returns SECRETS_GRPC_CLIENT_CA_FILE if set, falling back to AUTH_GRPC_CLIENT_CA_FILE.
