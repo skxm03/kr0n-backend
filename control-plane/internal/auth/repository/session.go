@@ -318,7 +318,7 @@ func (r *PostgresSessionRepository) RevokeAllByUserID(ctx context.Context, userI
 		SET revoked_at = $1
 		WHERE user_id = $2 AND revoked_at IS NULL;
 	`
-	if _, err := r.pool.Exec(ctx, updateSQL, revokedAt, userID); err != nil {
+	if _, err := querierFromContext(ctx, r.pool).Exec(ctx, updateSQL, revokedAt, userID); err != nil {
 		return fmt.Errorf("revoke all sessions for user: %w", err)
 	}
 	return nil
@@ -331,7 +331,7 @@ func (r *PostgresSessionRepository) RevokeAllExcept(ctx context.Context, userID,
 		SET revoked_at = $1
 		WHERE user_id = $2 AND id <> $3 AND revoked_at IS NULL;
 	`
-	if _, err := r.pool.Exec(ctx, updateSQL, revokedAt, userID, exceptSessionID); err != nil {
+	if _, err := querierFromContext(ctx, r.pool).Exec(ctx, updateSQL, revokedAt, userID, exceptSessionID); err != nil {
 		return fmt.Errorf("revoke other sessions for user: %w", err)
 	}
 	return nil

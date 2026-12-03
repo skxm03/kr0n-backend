@@ -2,14 +2,7 @@ package oauth
 
 import (
 	"context"
-	"crypto/rand"
-	"crypto/sha256"
-	"encoding/base64"
-	"encoding/json"
 	"errors"
-	"fmt"
-	"io"
-	"log"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -72,32 +65,23 @@ func (p *GitHubProvider) Start() (authorizeURL, state, codeVerifier string, err 
 	if !p.Configured() {
 		return "", "", "", ErrNotConfigured
 	}
-	state, err = randomBase64URL(32)
+	state, codeVerifier, challenge, err := generatePKCEState()
 	if err != nil {
 		return "", "", "", err
 	}
-	codeVerifier, err = randomBase64URL(32)
+	authorizeURL, err = buildAuthorizeURL(p.cfg.AuthorizeURL, url.Values{
+		"client_id":             {p.cfg.ClientID},
+		"redirect_uri":          {p.cfg.RedirectURL},
+		"response_type":         {"code"},
+		"scope":                 {"read:user user:email"},
+		"state":                 {state},
+		"code_challenge":        {challenge},
+		"code_challenge_method": {"S256"},
+	})
 	if err != nil {
 		return "", "", "", err
 	}
-	sum := sha256.Sum256([]byte(codeVerifier))
-	challenge := base64.RawURLEncoding.EncodeToString(sum[:])
-
-	u, err := url.Parse(p.cfg.AuthorizeURL)
-	if err != nil {
-		return "", "", "", fmt.Errorf("parse authorize url: %w", err)
-	}
-	q := u.Query()
-	q.Set("client_id", p.cfg.ClientID)
-	q.Set("redirect_uri", p.cfg.RedirectURL)
-	q.Set("response_type", "code")
-	q.Set("scope", "read:user user:email")
-	q.Set("state", state)
-	q.Set("code_challenge", challenge)
-	q.Set("code_challenge_method", "S256")
-	u.RawQuery = q.Encode()
-
-	return u.String(), state, codeVerifier, nil
+	return authorizeURL, state, codeVerifier, nil
 }
 
 // ExchangeAndFetchProfile exchanges an OAuth code + PKCE verifier for a GitHub access token
@@ -110,7 +94,14 @@ func (p *GitHubProvider) ExchangeAndFetchProfile(ctx context.Context, code, code
 		return nil, ErrExchangeFailed
 	}
 
-	accessToken, err := p.exchangeToken(ctx, code, codeVerifier)
+	form := url.Values{
+		"client_id":     {p.cfg.ClientID},
+		"client_secret": {p.cfg.ClientSecret},
+		"code":          {code},
+		"redirect_uri":  {p.cfg.RedirectURL},
+		"code_verifier": {strings.TrimSpace(codeVerifier)},
+	}
+	accessToken, err := exchangeOAuthToken(ctx, p.cfg.HTTPClient, p.cfg.TokenURL, form, "github", ErrExchangeFailed)
 	if err != nil {
 		return nil, err
 	}
@@ -121,7 +112,7 @@ func (p *GitHubProvider) ExchangeAndFetchProfile(ctx context.Context, code, code
 		Name      string `json:"name"`
 		AvatarURL string `json:"avatar_url"`
 	}
-	if err := p.getJSON(ctx, strings.TrimRight(p.cfg.APIURL, "/")+"/user", accessToken, &ghUser); err != nil {
+	if err := fetchOAuthJSON(ctx, p.cfg.HTTPClient, strings.TrimRight(p.cfg.APIURL, "/")+"/user", accessToken, "application/vnd.github+json", "github", ErrExchangeFailed, &ghUser); err != nil {
 		return nil, err
 	}
 	if ghUser.ID == 0 {
@@ -133,7 +124,7 @@ func (p *GitHubProvider) ExchangeAndFetchProfile(ctx context.Context, code, code
 		Primary  bool   `json:"primary"`
 		Verified bool   `json:"verified"`
 	}
-	if err := p.getJSON(ctx, strings.TrimRight(p.cfg.APIURL, "/")+"/user/emails", accessToken, &ghEmails); err != nil {
+	if err := fetchOAuthJSON(ctx, p.cfg.HTTPClient, strings.TrimRight(p.cfg.APIURL, "/")+"/user/emails", accessToken, "application/vnd.github+json", "github", ErrExchangeFailed, &ghEmails); err != nil {
 		return nil, err
 	}
 
@@ -168,83 +159,4 @@ func (p *GitHubProvider) ExchangeAndFetchProfile(ctx context.Context, code, code
 		DisplayName:    displayName,
 		AvatarURL:      avatar,
 	}, nil
-}
-
-func (p *GitHubProvider) exchangeToken(ctx context.Context, code, codeVerifier string) (string, error) {
-	form := url.Values{
-		"client_id":     {p.cfg.ClientID},
-		"client_secret": {p.cfg.ClientSecret},
-		"code":          {code},
-		"redirect_uri":  {p.cfg.RedirectURL},
-	}
-	if v := strings.TrimSpace(codeVerifier); v != "" {
-		form.Set("code_verifier", v)
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, p.cfg.TokenURL, strings.NewReader(form.Encode()))
-	if err != nil {
-		return "", fmt.Errorf("%w: %v", ErrExchangeFailed, err)
-	}
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	req.Header.Set("Accept", "application/json")
-
-	resp, err := p.cfg.HTTPClient.Do(req)
-	if err != nil {
-		return "", fmt.Errorf("%w: %v", ErrExchangeFailed, err)
-	}
-	defer resp.Body.Close()
-
-	bodyBytes, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<16))
-	if resp.StatusCode != http.StatusOK {
-		log.Printf("github oauth token exchange http status %d: %s", resp.StatusCode, string(bodyBytes))
-		return "", ErrExchangeFailed
-	}
-
-	var tokResp struct {
-		AccessToken      string `json:"access_token"`
-		Error            string `json:"error"`
-		ErrorDescription string `json:"error_description"`
-	}
-	if err := json.Unmarshal(bodyBytes, &tokResp); err != nil {
-		log.Printf("github oauth token exchange json decode error: %v (raw: %s)", err, string(bodyBytes))
-		return "", ErrExchangeFailed
-	}
-	if tokResp.Error != "" || strings.TrimSpace(tokResp.AccessToken) == "" {
-		log.Printf("github oauth token exchange rejected: error=%q description=%q", tokResp.Error, tokResp.ErrorDescription)
-		return "", ErrExchangeFailed
-	}
-	return tokResp.AccessToken, nil
-}
-
-func (p *GitHubProvider) getJSON(ctx context.Context, endpoint, accessToken string, dst any) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
-	if err != nil {
-		return fmt.Errorf("%w: %v", ErrExchangeFailed, err)
-	}
-	req.Header.Set("Authorization", "Bearer "+accessToken)
-	req.Header.Set("Accept", "application/vnd.github+json")
-
-	resp, err := p.cfg.HTTPClient.Do(req)
-	if err != nil {
-		return fmt.Errorf("%w: %v", ErrExchangeFailed, err)
-	}
-	defer resp.Body.Close()
-
-	bodyBytes, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	if resp.StatusCode != http.StatusOK {
-		log.Printf("github api error: endpoint=%s status=%d body=%s", endpoint, resp.StatusCode, string(bodyBytes))
-		return ErrExchangeFailed
-	}
-	if err := json.Unmarshal(bodyBytes, dst); err != nil {
-		log.Printf("github api decode error: endpoint=%s err=%v", endpoint, err)
-		return ErrExchangeFailed
-	}
-	return nil
-}
-
-func randomBase64URL(numBytes int) (string, error) {
-	b := make([]byte, numBytes)
-	if _, err := rand.Read(b); err != nil {
-		return "", fmt.Errorf("generate random bytes: %w", err)
-	}
-	return base64.RawURLEncoding.EncodeToString(b), nil
 }

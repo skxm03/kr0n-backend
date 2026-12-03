@@ -657,6 +657,12 @@
             "in": "query",
             "required": false,
             "type": "string"
+          },
+          {
+            "name": "state",
+            "in": "query",
+            "required": false,
+            "type": "string"
           }
         ],
         "tags": [
@@ -730,6 +736,12 @@
           {
             "name": "client_ip",
             "description": "Extracted automatically by API Gateway from client IP / X-Forwarded-For",
+            "in": "query",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "name": "state",
             "in": "query",
             "required": false,
             "type": "string"

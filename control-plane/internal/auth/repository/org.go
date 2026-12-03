@@ -696,11 +696,13 @@ func slugify(s string) string {
 // If the user already belongs to an organization, it returns their existing primary organization.
 func (r *PostgresOrgRepository) ProvisionDefaultOrg(ctx context.Context, userID uuid.UUID, displayName, email string) (*Organization, error) {
 	now := time.Now().UTC()
-	tx, err := r.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
+	tx, owned, err := beginTxOrReuse(ctx, r.pool)
 	if err != nil {
-		return nil, fmt.Errorf("begin transaction: %w", err)
+		return nil, err
 	}
-	defer tx.Rollback(ctx)
+	if owned {
+		defer tx.Rollback(ctx)
+	}
 
 	var userOrgCount int
 	if err := tx.QueryRow(ctx, `SELECT count(*) FROM organization_memberships WHERE user_id = $1`, userID).Scan(&userOrgCount); err != nil {
@@ -719,8 +721,10 @@ func (r *PostgresOrgRepository) ProvisionDefaultOrg(ctx context.Context, userID 
 		if err != nil {
 			return nil, fmt.Errorf("query existing org: %w", err)
 		}
-		if err := tx.Commit(ctx); err != nil {
-			return nil, fmt.Errorf("commit transaction: %w", err)
+		if owned {
+			if err := tx.Commit(ctx); err != nil {
+				return nil, fmt.Errorf("commit transaction: %w", err)
+			}
 		}
 		return &org, nil
 	}
@@ -730,8 +734,10 @@ func (r *PostgresOrgRepository) ProvisionDefaultOrg(ctx context.Context, userID 
 		return nil, err
 	}
 
-	if err := tx.Commit(ctx); err != nil {
-		return nil, fmt.Errorf("commit transaction: %w", err)
+	if owned {
+		if err := tx.Commit(ctx); err != nil {
+			return nil, fmt.Errorf("commit transaction: %w", err)
+		}
 	}
 
 	return org, nil

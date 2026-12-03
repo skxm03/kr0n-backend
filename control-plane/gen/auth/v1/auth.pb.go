@@ -1724,6 +1724,7 @@ type CompleteGitHubOAuthRequest struct {
 	// user_agent and client_ip are populated by the API Gateway from HTTP headers and client transport metadata.
 	UserAgent     string `protobuf:"bytes,3,opt,name=user_agent,json=userAgent,proto3" json:"user_agent,omitempty"`
 	ClientIp      string `protobuf:"bytes,4,opt,name=client_ip,json=clientIp,proto3" json:"client_ip,omitempty"`
+	State         string `protobuf:"bytes,5,opt,name=state,proto3" json:"state,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1782,6 +1783,13 @@ func (x *CompleteGitHubOAuthRequest) GetUserAgent() string {
 func (x *CompleteGitHubOAuthRequest) GetClientIp() string {
 	if x != nil {
 		return x.ClientIp
+	}
+	return ""
+}
+
+func (x *CompleteGitHubOAuthRequest) GetState() string {
+	if x != nil {
+		return x.State
 	}
 	return ""
 }
@@ -1949,6 +1957,7 @@ type CompleteGoogleOAuthRequest struct {
 	// user_agent and client_ip are populated by the API Gateway from HTTP headers and client transport metadata.
 	UserAgent     string `protobuf:"bytes,3,opt,name=user_agent,json=userAgent,proto3" json:"user_agent,omitempty"`
 	ClientIp      string `protobuf:"bytes,4,opt,name=client_ip,json=clientIp,proto3" json:"client_ip,omitempty"`
+	State         string `protobuf:"bytes,5,opt,name=state,proto3" json:"state,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2007,6 +2016,13 @@ func (x *CompleteGoogleOAuthRequest) GetUserAgent() string {
 func (x *CompleteGoogleOAuthRequest) GetClientIp() string {
 	if x != nil {
 		return x.ClientIp
+	}
+	return ""
+}
+
+func (x *CompleteGoogleOAuthRequest) GetState() string {
+	if x != nil {
+		return x.State
 	}
 	return ""
 }
@@ -4939,13 +4955,14 @@ const file_auth_v1_auth_proto_rawDesc = "" +
 	"\x18StartGitHubOAuthResponse\x12#\n" +
 	"\rauthorize_url\x18\x01 \x01(\tR\fauthorizeUrl\x12\x14\n" +
 	"\x05state\x18\x02 \x01(\tR\x05state\x12#\n" +
-	"\rcode_verifier\x18\x03 \x01(\tR\fcodeVerifier\"\xac\x02\n" +
+	"\rcode_verifier\x18\x03 \x01(\tR\fcodeVerifier\"\xc2\x02\n" +
 	"\x1aCompleteGitHubOAuthRequest\x12\x12\n" +
 	"\x04code\x18\x01 \x01(\tR\x04code\x12#\n" +
 	"\rcode_verifier\x18\x02 \x01(\tR\fcodeVerifier\x12h\n" +
 	"\n" +
 	"user_agent\x18\x03 \x01(\tBI\x92AF2BExtracted automatically by API Gateway from User-Agent HTTP header@\x01R\tuserAgent\x12k\n" +
-	"\tclient_ip\x18\x04 \x01(\tBN\x92AK2GExtracted automatically by API Gateway from client IP / X-Forwarded-For@\x01R\bclientIp\"\xc9\x02\n" +
+	"\tclient_ip\x18\x04 \x01(\tBN\x92AK2GExtracted automatically by API Gateway from client IP / X-Forwarded-For@\x01R\bclientIp\x12\x14\n" +
+	"\x05state\x18\x05 \x01(\tR\x05state\"\xc9\x02\n" +
 	"\x1bCompleteGitHubOAuthResponse\x12m\n" +
 	"\faccess_token\x18\x01 \x01(\tBJ\x92AG2CDelivered strictly via HttpOnly Set-Cookie; excluded from JSON body@\x01R\vaccessToken\x12o\n" +
 	"\rrefresh_token\x18\x02 \x01(\tBJ\x92AG2CDelivered strictly via HttpOnly Set-Cookie; excluded from JSON body@\x01R\frefreshToken\x12&\n" +
@@ -4956,13 +4973,14 @@ const file_auth_v1_auth_proto_rawDesc = "" +
 	"\x18StartGoogleOAuthResponse\x12#\n" +
 	"\rauthorize_url\x18\x01 \x01(\tR\fauthorizeUrl\x12\x14\n" +
 	"\x05state\x18\x02 \x01(\tR\x05state\x12#\n" +
-	"\rcode_verifier\x18\x03 \x01(\tR\fcodeVerifier\"\xac\x02\n" +
+	"\rcode_verifier\x18\x03 \x01(\tR\fcodeVerifier\"\xc2\x02\n" +
 	"\x1aCompleteGoogleOAuthRequest\x12\x12\n" +
 	"\x04code\x18\x01 \x01(\tR\x04code\x12#\n" +
 	"\rcode_verifier\x18\x02 \x01(\tR\fcodeVerifier\x12h\n" +
 	"\n" +
 	"user_agent\x18\x03 \x01(\tBI\x92AF2BExtracted automatically by API Gateway from User-Agent HTTP header@\x01R\tuserAgent\x12k\n" +
-	"\tclient_ip\x18\x04 \x01(\tBN\x92AK2GExtracted automatically by API Gateway from client IP / X-Forwarded-For@\x01R\bclientIp\"\xa5\x02\n" +
+	"\tclient_ip\x18\x04 \x01(\tBN\x92AK2GExtracted automatically by API Gateway from client IP / X-Forwarded-For@\x01R\bclientIp\x12\x14\n" +
+	"\x05state\x18\x05 \x01(\tR\x05state\"\xa5\x02\n" +
 	"\x1bCompleteGoogleOAuthResponse\x12m\n" +
 	"\faccess_token\x18\x01 \x01(\tBJ\x92AG2CDelivered strictly via HttpOnly Set-Cookie; excluded from JSON body@\x01R\vaccessToken\x12o\n" +
 	"\rrefresh_token\x18\x02 \x01(\tBJ\x92AG2CDelivered strictly via HttpOnly Set-Cookie; excluded from JSON body@\x01R\frefreshToken\x12&\n" +

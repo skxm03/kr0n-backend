@@ -170,7 +170,7 @@ func TestHandleOAuthCompletion(t *testing.T) {
 	t.Setenv("FRONTEND_URL", "https://app.kr0n.io")
 
 	rec := httptest.NewRecorder()
-	HandleOAuthCompletion(rec, "acc-token-123", "ref-token-456", "github_oauth_verifier")
+	HandleOAuthCompletion(rec, "acc-token-123", "ref-token-456", GitHubVerifierCookie, GitHubStateCookie)
 
 	if rec.Code != http.StatusFound {
 		t.Fatalf("expected 302 Found, got %d", rec.Code)
@@ -197,9 +197,13 @@ func TestHandleOAuthCompletion(t *testing.T) {
 		t.Fatalf("invalid refresh_token cookie: %+v", ref)
 	}
 
-	// Verify verifier cookie was cleared
-	ver, ok := cookieMap["github_oauth_verifier"]
+	// Verify verifier and state cookies were cleared
+	ver, ok := cookieMap[GitHubVerifierCookie]
 	if !ok || ver.Value != "" || ver.MaxAge != -1 {
 		t.Fatalf("expected github_oauth_verifier to be cleared, got %+v", ver)
+	}
+	st, ok := cookieMap[GitHubStateCookie]
+	if !ok || st.Value != "" || st.MaxAge != -1 {
+		t.Fatalf("expected github_oauth_state to be cleared, got %+v", st)
 	}
 }

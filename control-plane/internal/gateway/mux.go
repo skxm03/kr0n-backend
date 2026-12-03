@@ -77,16 +77,18 @@ func GatewayResponseModifier(ctx context.Context, w http.ResponseWriter, resp pr
 				}
 			}
 		case *authv1.StartGitHubOAuthResponse:
-			oauth.SetVerifierCookie(w, oauth.GitHubVerifierCookie, m.CodeVerifier)
+			oauth.SetOAuthFlowCookies(w, oauth.GitHubVerifierCookie, oauth.GitHubStateCookie, m.CodeVerifier, m.State)
+			m.CodeVerifier = ""
 		case *authv1.CompleteGitHubOAuthResponse:
-			oauth.HandleOAuthCompletion(w, m.AccessToken, m.RefreshToken, oauth.GitHubVerifierCookie)
+			oauth.HandleOAuthCompletion(w, m.AccessToken, m.RefreshToken, oauth.GitHubVerifierCookie, oauth.GitHubStateCookie)
 			m.AccessToken = ""
 			m.RefreshToken = ""
 			return nil
 		case *authv1.StartGoogleOAuthResponse:
-			oauth.SetVerifierCookie(w, oauth.GoogleVerifierCookie, m.CodeVerifier)
+			oauth.SetOAuthFlowCookies(w, oauth.GoogleVerifierCookie, oauth.GoogleStateCookie, m.CodeVerifier, m.State)
+			m.CodeVerifier = ""
 		case *authv1.CompleteGoogleOAuthResponse:
-			oauth.HandleOAuthCompletion(w, m.AccessToken, m.RefreshToken, oauth.GoogleVerifierCookie)
+			oauth.HandleOAuthCompletion(w, m.AccessToken, m.RefreshToken, oauth.GoogleVerifierCookie, oauth.GoogleStateCookie)
 			m.AccessToken = ""
 			m.RefreshToken = ""
 			return nil
@@ -149,11 +151,23 @@ func GatewayMetadataAnnotator(trustedProxies []*net.IPNet) func(ctx context.Cont
 				md.Set("x-refresh-token", strings.TrimSpace(h))
 			}
 		}
-		if c, err := r.Cookie("github_oauth_verifier"); err == nil && strings.TrimSpace(c.Value) != "" {
-			md.Set("x-code-verifier", strings.TrimSpace(c.Value))
-		}
-		if c, err := r.Cookie("google_oauth_verifier"); err == nil && strings.TrimSpace(c.Value) != "" {
-			md.Set("x-code-verifier", strings.TrimSpace(c.Value))
+		if r.URL != nil {
+			switch r.URL.Path {
+			case "/api/v1/auth/github/callback":
+				if c, err := r.Cookie(oauth.GitHubVerifierCookie); err == nil && strings.TrimSpace(c.Value) != "" {
+					md.Set("x-code-verifier", strings.TrimSpace(c.Value))
+				}
+				if c, err := r.Cookie(oauth.GitHubStateCookie); err == nil && strings.TrimSpace(c.Value) != "" {
+					md.Set("x-oauth-state", strings.TrimSpace(c.Value))
+				}
+			case "/api/v1/auth/google/callback":
+				if c, err := r.Cookie(oauth.GoogleVerifierCookie); err == nil && strings.TrimSpace(c.Value) != "" {
+					md.Set("x-code-verifier", strings.TrimSpace(c.Value))
+				}
+				if c, err := r.Cookie(oauth.GoogleStateCookie); err == nil && strings.TrimSpace(c.Value) != "" {
+					md.Set("x-oauth-state", strings.TrimSpace(c.Value))
+				}
+			}
 		}
 
 		return md

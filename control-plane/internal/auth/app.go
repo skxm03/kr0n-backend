@@ -84,12 +84,14 @@ func NewApp(ctx context.Context, cfg *config.Config) (*App, error) {
 	userRepo := repository.NewPostgresUserRepository(dbPool)
 	orgRepo := repository.NewPostgresOrgRepository(dbPool)
 	sessionRepo := repository.NewPostgresSessionRepository(dbPool)
+	txRunner := repository.NewPostgresTxRunner(dbPool)
 	hasher := service.NewBcryptHasher(12)
 	userService := service.NewUserService(
 		userRepo,
 		hasher,
 		service.WithSessionRepository(sessionRepo),
 		service.WithOrgProvisioner(orgRepo),
+		service.WithTxRunner(txRunner),
 		service.WithUserAuditRecorder(auditService),
 		service.WithOutboxNotifier(outboxWorker),
 		service.WithTokenLifetime(cfg.EmailVerificationTokenLifetime),

@@ -15,7 +15,9 @@ const (
 	AccessTokenCookieName  = "access_token"
 	RefreshTokenCookieName = "refresh_token"
 	GitHubVerifierCookie   = "github_oauth_verifier"
+	GitHubStateCookie      = "github_oauth_state"
 	GoogleVerifierCookie   = "google_oauth_verifier"
+	GoogleStateCookie      = "google_oauth_state"
 )
 
 // FrontendURL returns the configured FRONTEND_URL or default "http://localhost:3000",
@@ -113,8 +115,11 @@ func ClearAuthCookies(w http.ResponseWriter) {
 	})
 }
 
-// ClearVerifierCookie wipes the OAuth PKCE code verifier cookie.
+// ClearVerifierCookie wipes the OAuth PKCE code verifier (or state) cookie.
 func ClearVerifierCookie(w http.ResponseWriter, cookieName string) {
+	if cookieName == "" {
+		return
+	}
 	http.SetCookie(w, &http.Cookie{
 		Name:     cookieName,
 		Value:    "",
@@ -126,12 +131,12 @@ func ClearVerifierCookie(w http.ResponseWriter, cookieName string) {
 	})
 }
 
-// SetVerifierCookie sets the short-lived PKCE code verifier cookie for OAuth flow.
-func SetVerifierCookie(w http.ResponseWriter, cookieName, verifier string) {
-	if verifier != "" {
+// SetVerifierCookie sets a short-lived HttpOnly cookie for OAuth flow state or PKCE verifier.
+func SetVerifierCookie(w http.ResponseWriter, cookieName, value string) {
+	if cookieName != "" && value != "" {
 		http.SetCookie(w, &http.Cookie{
 			Name:     cookieName,
-			Value:    verifier,
+			Value:    value,
 			Path:     "/",
 			HttpOnly: true,
 			SameSite: http.SameSiteLaxMode,
@@ -140,15 +145,20 @@ func SetVerifierCookie(w http.ResponseWriter, cookieName, verifier string) {
 	}
 }
 
-// HandleOAuthCompletion encapsulates setting HttpOnly tokens, clearing the PKCE verifier,
+// SetOAuthFlowCookies binds both the PKCE code_verifier and CSRF state token in short-lived HttpOnly cookies.
+func SetOAuthFlowCookies(w http.ResponseWriter, verifierCookie, stateCookie, verifier, state string) {
+	SetVerifierCookie(w, verifierCookie, verifier)
+	SetVerifierCookie(w, stateCookie, state)
+}
+
+// HandleOAuthCompletion encapsulates setting HttpOnly tokens, clearing the PKCE verifier and state cookies,
 // and issuing a 302 redirect back to the frontend.
-func HandleOAuthCompletion(w http.ResponseWriter, accessToken, refreshToken, verifierCookie string) {
+func HandleOAuthCompletion(w http.ResponseWriter, accessToken, refreshToken, verifierCookie, stateCookie string) {
 	if accessToken != "" || refreshToken != "" {
 		SetAuthCookies(w, accessToken, refreshToken)
 	}
-	if verifierCookie != "" {
-		ClearVerifierCookie(w, verifierCookie)
-	}
+	ClearVerifierCookie(w, verifierCookie)
+	ClearVerifierCookie(w, stateCookie)
 	w.Header().Set("Location", FrontendURL())
 	w.WriteHeader(http.StatusFound)
 }

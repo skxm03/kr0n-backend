@@ -376,7 +376,7 @@ func TestGatewayResponseModifier(t *testing.T) {
 		}
 	})
 
-	t.Run("start google oauth response sets google_oauth_verifier cookie", func(t *testing.T) {
+	t.Run("start google oauth response sets verifier and state cookies and scrubs verifier from body", func(t *testing.T) {
 		rec := httptest.NewRecorder()
 		resp := &authv1.StartGoogleOAuthResponse{
 			AuthorizeUrl: "https://accounts.google.com/o/oauth2/v2/auth?client_id=123",
@@ -387,17 +387,19 @@ func TestGatewayResponseModifier(t *testing.T) {
 		if err := GatewayResponseModifier(context.Background(), rec, resp); err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
-
-		cookies := rec.Result().Cookies()
-		var verifierCookie *http.Cookie
-		for _, c := range cookies {
-			if c.Name == "google_oauth_verifier" {
-				verifierCookie = c
-				break
-			}
+		if resp.CodeVerifier != "" {
+			t.Fatalf("expected CodeVerifier to be scrubbed from response body, got %q", resp.CodeVerifier)
 		}
-		if verifierCookie == nil || verifierCookie.Value != "verifier-xyz-123" {
-			t.Fatalf("expected google_oauth_verifier cookie, got %v", verifierCookie)
+
+		cookieMap := make(map[string]*http.Cookie)
+		for _, c := range rec.Result().Cookies() {
+			cookieMap[c.Name] = c
+		}
+		if c := cookieMap["google_oauth_verifier"]; c == nil || c.Value != "verifier-xyz-123" || !c.HttpOnly {
+			t.Fatalf("expected google_oauth_verifier HttpOnly cookie, got %+v", c)
+		}
+		if c := cookieMap["google_oauth_state"]; c == nil || c.Value != "state-123" || !c.HttpOnly {
+			t.Fatalf("expected google_oauth_state HttpOnly cookie, got %+v", c)
 		}
 	})
 
@@ -437,6 +439,9 @@ func TestGatewayResponseModifier(t *testing.T) {
 		}
 		if cookieMap["google_oauth_verifier"] == nil || cookieMap["google_oauth_verifier"].MaxAge != -1 {
 			t.Fatal("expected google_oauth_verifier cookie to be cleared")
+		}
+		if cookieMap["google_oauth_state"] == nil || cookieMap["google_oauth_state"].MaxAge != -1 {
+			t.Fatal("expected google_oauth_state cookie to be cleared")
 		}
 	})
 }
@@ -480,15 +485,41 @@ func TestGatewayMetadataAnnotator_RefreshTokenCookie(t *testing.T) {
 
 func TestGatewayMetadataAnnotator_GoogleOAuthVerifierCookie(t *testing.T) {
 	annotator := GatewayMetadataAnnotator(nil)
-	req := httptest.NewRequest(http.MethodGet, "/api/v1/auth/google/callback?code=abc", nil)
-	req.AddCookie(&http.Cookie{
-		Name:  "google_oauth_verifier",
-		Value: "test-google-verifier-456",
-	})
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/auth/google/callback?code=abc&state=st-google", nil)
+	req.AddCookie(&http.Cookie{Name: "github_oauth_verifier", Value: "stale-github-verifier"})
+	req.AddCookie(&http.Cookie{Name: "github_oauth_state", Value: "stale-github-state"})
+	req.AddCookie(&http.Cookie{Name: "google_oauth_verifier", Value: "test-google-verifier-456"})
+	req.AddCookie(&http.Cookie{Name: "google_oauth_state", Value: "st-google"})
 
 	md := annotator(context.Background(), req)
-	verifiers := md.Get("x-code-verifier")
-	if len(verifiers) != 1 || verifiers[0] != "test-google-verifier-456" {
-		t.Fatalf("expected x-code-verifier in gRPC metadata to be test-google-verifier-456, got %v", verifiers)
+	if verifiers := md.Get("x-code-verifier"); len(verifiers) != 1 || verifiers[0] != "test-google-verifier-456" {
+		t.Fatalf("expected x-code-verifier=test-google-verifier-456, got %v", verifiers)
+	}
+	if states := md.Get("x-oauth-state"); len(states) != 1 || states[0] != "st-google" {
+		t.Fatalf("expected x-oauth-state=st-google, got %v", states)
+	}
+
+	// GitHub callback must NOT be overwritten by Google cookies
+	ghReq := httptest.NewRequest(http.MethodGet, "/api/v1/auth/github/callback?code=xyz&state=st-gh", nil)
+	ghReq.AddCookie(&http.Cookie{Name: "github_oauth_verifier", Value: "gh-verifier-123"})
+	ghReq.AddCookie(&http.Cookie{Name: "github_oauth_state", Value: "st-gh"})
+	ghReq.AddCookie(&http.Cookie{Name: "google_oauth_verifier", Value: "stale-google-verifier"})
+	ghReq.AddCookie(&http.Cookie{Name: "google_oauth_state", Value: "stale-google-state"})
+
+	ghMD := annotator(context.Background(), ghReq)
+	if verifiers := ghMD.Get("x-code-verifier"); len(verifiers) != 1 || verifiers[0] != "gh-verifier-123" {
+		t.Fatalf("expected github x-code-verifier=gh-verifier-123 (no collision), got %v", verifiers)
+	}
+	if states := ghMD.Get("x-oauth-state"); len(states) != 1 || states[0] != "st-gh" {
+		t.Fatalf("expected github x-oauth-state=st-gh, got %v", states)
+	}
+
+	// Non-OAuth routes must never receive OAuth cookies in metadata
+	otherReq := httptest.NewRequest(http.MethodGet, "/api/v1/orgs/123", nil)
+	otherReq.AddCookie(&http.Cookie{Name: "github_oauth_verifier", Value: "gh-verifier-123"})
+	otherReq.AddCookie(&http.Cookie{Name: "google_oauth_state", Value: "st-google"})
+	otherMD := annotator(context.Background(), otherReq)
+	if len(otherMD.Get("x-code-verifier")) != 0 || len(otherMD.Get("x-oauth-state")) != 0 {
+		t.Fatalf("non-OAuth route leaked OAuth cookies into gRPC metadata: %v", otherMD)
 	}
 }

@@ -988,3 +988,94 @@ func TestUserService_AuditTrailEmission(t *testing.T) {
 		t.Errorf("expected register actor ID %s, got %s", u.ID, auditor.events[0].ActorUserID)
 	}
 }
+
+type recordingTxRunner struct {
+	commits   int
+	rollbacks int
+}
+
+func (r *recordingTxRunner) WithTx(ctx context.Context, fn func(ctx context.Context) error) error {
+	if err := fn(ctx); err != nil {
+		r.rollbacks++
+		return err
+	}
+	r.commits++
+	return nil
+}
+
+type failingOrgProvisioner struct {
+	err error
+}
+
+func (f *failingOrgProvisioner) ProvisionDefaultOrg(context.Context, uuid.UUID, string, string) (*repository.Organization, error) {
+	return nil, f.err
+}
+
+type countingNotifier struct {
+	count int
+}
+
+func (n *countingNotifier) Notify() { n.count++ }
+
+func TestUserService_TxRunnerAtomicBoundaries(t *testing.T) {
+	ctx := context.Background()
+	tx := &recordingTxRunner{}
+	notifier := &countingNotifier{}
+	repo := &mockUserRepository{}
+	hasher := &mockHasher{}
+
+	// Register rolls back and skips outbox notification when ProvisionDefaultOrg fails
+	svc := service.NewUserService(
+		repo,
+		hasher,
+		service.WithTxRunner(tx),
+		service.WithOrgProvisioner(&failingOrgProvisioner{err: errors.New("org insert failed")}),
+		service.WithOutboxNotifier(notifier),
+	)
+	if _, err := svc.Register(ctx, service.RegisterParams{
+		Email:       "atomic@kr0n.dev",
+		Password:    "ValidPassword123!",
+		DisplayName: "Atomic User",
+	}); err == nil {
+		t.Fatal("expected Register to fail when org provisioning fails")
+	}
+	if tx.rollbacks != 1 || tx.commits != 0 {
+		t.Fatalf("expected 1 rollback and 0 commits, got rollbacks=%d commits=%d", tx.rollbacks, tx.commits)
+	}
+	if notifier.count != 0 {
+		t.Fatalf("expected outbox notifier not to be called on rolled-back signup, got %d", notifier.count)
+	}
+
+	// ResolveOAuthUser rolls back when ProvisionDefaultOrg fails
+	if _, err := svc.ResolveOAuthUser(ctx, repository.OAuthProfile{
+		Provider:       "github",
+		ProviderUserID: "gh-99",
+		Email:          "atomic@kr0n.dev",
+		EmailVerified:  true,
+		DisplayName:    "Atomic User",
+	}); err == nil {
+		t.Fatal("expected ResolveOAuthUser to fail when org provisioning fails")
+	}
+	if tx.rollbacks != 2 || tx.commits != 0 {
+		t.Fatalf("expected 2 rollbacks and 0 commits, got rollbacks=%d commits=%d", tx.rollbacks, tx.commits)
+	}
+
+	// Successful Register commits inside a single TxRunner transaction
+	svcOK := service.NewUserService(
+		repo,
+		hasher,
+		service.WithTxRunner(tx),
+		service.WithOrgProvisioner(&mockOrgProvisioner{}),
+		service.WithOutboxNotifier(notifier),
+	)
+	if _, err := svcOK.Register(ctx, service.RegisterParams{
+		Email:       "atomic-ok@kr0n.dev",
+		Password:    "ValidPassword123!",
+		DisplayName: "Atomic OK",
+	}); err != nil {
+		t.Fatalf("expected Register to succeed, got %v", err)
+	}
+	if tx.commits != 1 || notifier.count != 1 {
+		t.Fatalf("expected 1 commit and 1 outbox notify, got commits=%d notify=%d", tx.commits, notifier.count)
+	}
+}

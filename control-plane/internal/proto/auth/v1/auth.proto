@@ -863,6 +863,7 @@ message CompleteGitHubOAuthRequest {
   // user_agent and client_ip are populated by the API Gateway from HTTP headers and client transport metadata.
   string user_agent = 3 [(grpc.gateway.protoc_gen_openapiv2.options.openapiv2_field) = {read_only: true, description: "Extracted automatically by API Gateway from User-Agent HTTP header"}];
   string client_ip = 4 [(grpc.gateway.protoc_gen_openapiv2.options.openapiv2_field) = {read_only: true, description: "Extracted automatically by API Gateway from client IP / X-Forwarded-For"}];
+  string state = 5;
 }
 
 message CompleteGitHubOAuthResponse {
@@ -888,6 +889,7 @@ message CompleteGoogleOAuthRequest {
   // user_agent and client_ip are populated by the API Gateway from HTTP headers and client transport metadata.
   string user_agent = 3 [(grpc.gateway.protoc_gen_openapiv2.options.openapiv2_field) = {read_only: true, description: "Extracted automatically by API Gateway from User-Agent HTTP header"}];
   string client_ip = 4 [(grpc.gateway.protoc_gen_openapiv2.options.openapiv2_field) = {read_only: true, description: "Extracted automatically by API Gateway from client IP / X-Forwarded-For"}];
+  string state = 5;
 }
 
 message CompleteGoogleOAuthResponse {

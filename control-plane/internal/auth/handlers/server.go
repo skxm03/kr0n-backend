@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"context"
+	"crypto/subtle"
 	"errors"
 	"log"
 	"net"
@@ -20,19 +21,18 @@ import (
 	"github.com/skxm03/kr0n-backend/control-plane/internal/auth/service"
 )
 
-// GitHubOAuthProvider defines the contract for GitHub OAuth 2.0 + PKCE operations.
-type GitHubOAuthProvider interface {
+// OAuthProvider defines the contract for OAuth 2.0 + PKCE operations.
+type OAuthProvider interface {
 	Configured() bool
 	Start() (authorizeURL, state, codeVerifier string, err error)
 	ExchangeAndFetchProfile(ctx context.Context, code, codeVerifier string) (*domain.OAuthProfile, error)
 }
 
+// GitHubOAuthProvider defines the contract for GitHub OAuth 2.0 + PKCE operations.
+type GitHubOAuthProvider = OAuthProvider
+
 // GoogleOAuthProvider defines the contract for Google OAuth 2.0 + PKCE operations.
-type GoogleOAuthProvider interface {
-	Configured() bool
-	Start() (authorizeURL, state, codeVerifier string, err error)
-	ExchangeAndFetchProfile(ctx context.Context, code, codeVerifier string) (*domain.OAuthProfile, error)
-}
+type GoogleOAuthProvider = OAuthProvider
 
 // RegistrationService defines user registration, account lifecycle, profile, and OAuth operations (satisfied by *service.UserService).
 type RegistrationService interface {
@@ -577,51 +577,67 @@ func (s *Server) RevokeSession(ctx context.Context, req *authv1.RevokeSessionReq
 	return &authv1.RevokeSessionResponse{Message: "session revoked successfully"}, nil
 }
 
-// StartGitHubOAuth generates a PKCE challenge, state, and GitHub authorize URL.
-func (s *Server) StartGitHubOAuth(ctx context.Context, req *authv1.StartGitHubOAuthRequest) (*authv1.StartGitHubOAuthResponse, error) {
-	if req == nil {
-		return nil, status.Error(codes.InvalidArgument, "request body cannot be empty")
-	}
-	if s.githubOAuth == nil || !s.githubOAuth.Configured() {
-		return nil, status.Error(codes.FailedPrecondition, "github oauth is not configured")
-	}
-	authURL, state, verifier, err := s.githubOAuth.Start()
-	if err != nil {
-		if errors.Is(err, oauth.ErrNotConfigured) {
-			return nil, status.Error(codes.FailedPrecondition, "github oauth is not configured")
-		}
-		log.Printf("internal github oauth start error: %v", err)
-		return nil, status.Error(codes.Internal, "internal server error")
-	}
-	return &authv1.StartGitHubOAuthResponse{
-		AuthorizeUrl: authURL,
-		State:        state,
-		CodeVerifier: verifier,
-	}, nil
+type oauthCompletionInput struct {
+	providerName  string
+	provider      OAuthProvider
+	notConfigErr  error
+	exchangeErr   error
+	code          string
+	codeVerifier  string
+	state         string
+	userAgent     string
+	clientIP      string
 }
 
-// CompleteGitHubOAuth exchanges an OAuth code + PKCE verifier, links/creates the user, and issues a session.
-func (s *Server) CompleteGitHubOAuth(ctx context.Context, req *authv1.CompleteGitHubOAuthRequest) (*authv1.CompleteGitHubOAuthResponse, error) {
+func (s *Server) startOAuth(providerName string, provider OAuthProvider, notConfigErr error) (string, string, string, error) {
+	if provider == nil || !provider.Configured() {
+		return "", "", "", status.Errorf(codes.FailedPrecondition, "%s oauth is not configured", providerName)
+	}
+	authURL, state, verifier, err := provider.Start()
+	if err != nil {
+		if errors.Is(err, notConfigErr) {
+			return "", "", "", status.Errorf(codes.FailedPrecondition, "%s oauth is not configured", providerName)
+		}
+		log.Printf("internal %s oauth start error: %v", providerName, err)
+		return "", "", "", status.Error(codes.Internal, "internal server error")
+	}
+	return authURL, state, verifier, nil
+}
+
+func (s *Server) completeOAuth(ctx context.Context, in oauthCompletionInput) (*service.LoginResult, error) {
 	if s.serviceAuth.Enabled && !IsTrustedService(ctx) {
 		return nil, status.Error(codes.Unauthenticated, "trusted service authentication required")
 	}
-	if req == nil {
-		return nil, status.Error(codes.InvalidArgument, "request body cannot be empty")
+	if in.provider == nil || !in.provider.Configured() {
+		return nil, status.Errorf(codes.FailedPrecondition, "%s oauth is not configured", in.providerName)
 	}
-	if s.githubOAuth == nil || !s.githubOAuth.Configured() {
-		return nil, status.Error(codes.FailedPrecondition, "github oauth is not configured")
-	}
-	code := strings.TrimSpace(req.GetCode())
+
+	code := strings.TrimSpace(in.code)
 	if code == "" {
 		return nil, status.Error(codes.InvalidArgument, "code is required")
 	}
-	verifier := strings.TrimSpace(req.GetCodeVerifier())
-	if verifier == "" {
-		if md, ok := metadata.FromIncomingContext(ctx); ok {
-			if vals := md.Get("x-code-verifier"); len(vals) > 0 {
-				verifier = strings.TrimSpace(vals[0])
-			}
+
+	var expectedState, mdVerifier string
+	if md, ok := metadata.FromIncomingContext(ctx); ok {
+		if vals := md.Get("x-oauth-state"); len(vals) > 0 {
+			expectedState = strings.TrimSpace(vals[0])
 		}
+		if vals := md.Get("x-code-verifier"); len(vals) > 0 {
+			mdVerifier = strings.TrimSpace(vals[0])
+		}
+	}
+
+	reqState := strings.TrimSpace(in.state)
+	if reqState == "" || expectedState == "" || subtle.ConstantTimeCompare([]byte(reqState), []byte(expectedState)) != 1 {
+		return nil, status.Error(codes.InvalidArgument, "invalid or missing oauth state")
+	}
+
+	verifier := strings.TrimSpace(in.codeVerifier)
+	if verifier == "" {
+		verifier = mdVerifier
+	}
+	if verifier == "" {
+		return nil, status.Error(codes.InvalidArgument, "code_verifier is required")
 	}
 
 	if s.regService == nil {
@@ -631,17 +647,17 @@ func (s *Server) CompleteGitHubOAuth(ctx context.Context, req *authv1.CompleteGi
 		return nil, status.Error(codes.Unimplemented, "session service not configured")
 	}
 
-	profile, err := s.githubOAuth.ExchangeAndFetchProfile(ctx, code, verifier)
+	profile, err := in.provider.ExchangeAndFetchProfile(ctx, code, verifier)
 	if err != nil {
 		switch {
-		case errors.Is(err, oauth.ErrNotConfigured):
-			return nil, status.Error(codes.FailedPrecondition, "github oauth is not configured")
+		case errors.Is(err, in.notConfigErr):
+			return nil, status.Errorf(codes.FailedPrecondition, "%s oauth is not configured", in.providerName)
 		case errors.Is(err, domain.ErrOAuthEmailNotVerified):
-			return nil, status.Error(codes.PermissionDenied, "github email address is not verified")
-		case errors.Is(err, oauth.ErrExchangeFailed):
-			return nil, status.Error(codes.Unauthenticated, "github oauth authentication failed")
+			return nil, status.Errorf(codes.PermissionDenied, "%s email address is not verified", in.providerName)
+		case errors.Is(err, in.exchangeErr):
+			return nil, status.Errorf(codes.Unauthenticated, "%s oauth authentication failed", in.providerName)
 		default:
-			log.Printf("internal github oauth exchange error: %v", err)
+			log.Printf("internal %s oauth exchange error: %v", in.providerName, err)
 			return nil, status.Error(codes.Internal, "internal server error")
 		}
 	}
@@ -650,19 +666,20 @@ func (s *Server) CompleteGitHubOAuth(ctx context.Context, req *authv1.CompleteGi
 	if err != nil {
 		switch {
 		case errors.Is(err, domain.ErrOAuthEmailNotVerified):
-			return nil, status.Error(codes.PermissionDenied, "github email address is not verified")
+			return nil, status.Errorf(codes.PermissionDenied, "%s email address is not verified", in.providerName)
 		case errors.Is(err, domain.ErrUserNotActive):
 			return nil, status.Error(codes.PermissionDenied, "user account is not active")
 		case errors.Is(err, domain.ErrOAuthAccountConflict):
 			return nil, status.Error(codes.AlreadyExists, err.Error())
 		default:
-			log.Printf("internal github oauth resolve user error: %v", err)
+			log.Printf("internal %s oauth resolve user error: %v", in.providerName, err)
 			return nil, status.Error(codes.Internal, "internal server error")
 		}
 	}
 
 	var userAgent *string
-	if ua := req.GetUserAgent(); ua != "" {
+	if in.userAgent != "" {
+		ua := in.userAgent
 		userAgent = &ua
 	} else if md, ok := getMetadata(ctx); ok {
 		if uas := md.Get("x-user-agent"); len(uas) > 0 && uas[0] != "" {
@@ -670,8 +687,8 @@ func (s *Server) CompleteGitHubOAuth(ctx context.Context, req *authv1.CompleteGi
 		}
 	}
 	var clientIP *net.IP
-	if rawIP := req.GetClientIp(); rawIP != "" {
-		if parsed := net.ParseIP(rawIP); parsed != nil {
+	if in.clientIP != "" {
+		if parsed := net.ParseIP(in.clientIP); parsed != nil {
 			clientIP = &parsed
 		}
 	} else if md, ok := getMetadata(ctx); ok {
@@ -684,10 +701,47 @@ func (s *Server) CompleteGitHubOAuth(ctx context.Context, req *authv1.CompleteGi
 
 	res, err := s.sessionService.CreateSessionForUser(ctx, u, userAgent, clientIP)
 	if err != nil {
-		log.Printf("internal github oauth session error: %v", err)
+		log.Printf("internal %s oauth session error: %v", in.providerName, err)
 		return nil, status.Error(codes.Internal, "internal server error")
 	}
+	return res, nil
+}
 
+// StartGitHubOAuth generates a PKCE challenge, state, and GitHub authorize URL.
+func (s *Server) StartGitHubOAuth(ctx context.Context, req *authv1.StartGitHubOAuthRequest) (*authv1.StartGitHubOAuthResponse, error) {
+	if req == nil {
+		return nil, status.Error(codes.InvalidArgument, "request body cannot be empty")
+	}
+	authURL, state, verifier, err := s.startOAuth("github", s.githubOAuth, oauth.ErrNotConfigured)
+	if err != nil {
+		return nil, err
+	}
+	return &authv1.StartGitHubOAuthResponse{
+		AuthorizeUrl: authURL,
+		State:        state,
+		CodeVerifier: verifier,
+	}, nil
+}
+
+// CompleteGitHubOAuth exchanges an OAuth code + PKCE verifier, links/creates the user, and issues a session.
+func (s *Server) CompleteGitHubOAuth(ctx context.Context, req *authv1.CompleteGitHubOAuthRequest) (*authv1.CompleteGitHubOAuthResponse, error) {
+	if req == nil {
+		return nil, status.Error(codes.InvalidArgument, "request body cannot be empty")
+	}
+	res, err := s.completeOAuth(ctx, oauthCompletionInput{
+		providerName: "github",
+		provider:     s.githubOAuth,
+		notConfigErr: oauth.ErrNotConfigured,
+		exchangeErr:  oauth.ErrExchangeFailed,
+		code:         req.GetCode(),
+		codeVerifier: req.GetCodeVerifier(),
+		state:        req.GetState(),
+		userAgent:    req.GetUserAgent(),
+		clientIP:     req.GetClientIp(),
+	})
+	if err != nil {
+		return nil, err
+	}
 	return &authv1.CompleteGitHubOAuthResponse{
 		AccessToken:  res.AccessToken,
 		RefreshToken: res.RefreshToken,
@@ -705,16 +759,9 @@ func (s *Server) StartGoogleOAuth(ctx context.Context, req *authv1.StartGoogleOA
 	if req == nil {
 		return nil, status.Error(codes.InvalidArgument, "request body cannot be empty")
 	}
-	if s.googleOAuth == nil || !s.googleOAuth.Configured() {
-		return nil, status.Error(codes.FailedPrecondition, "google oauth is not configured")
-	}
-	authURL, state, verifier, err := s.googleOAuth.Start()
+	authURL, state, verifier, err := s.startOAuth("google", s.googleOAuth, oauth.ErrGoogleNotConfigured)
 	if err != nil {
-		if errors.Is(err, oauth.ErrGoogleNotConfigured) {
-			return nil, status.Error(codes.FailedPrecondition, "google oauth is not configured")
-		}
-		log.Printf("internal google oauth start error: %v", err)
-		return nil, status.Error(codes.Internal, "internal server error")
+		return nil, err
 	}
 	return &authv1.StartGoogleOAuthResponse{
 		AuthorizeUrl: authURL,
@@ -725,92 +772,23 @@ func (s *Server) StartGoogleOAuth(ctx context.Context, req *authv1.StartGoogleOA
 
 // CompleteGoogleOAuth exchanges an OAuth code + PKCE verifier, links/creates the user, and issues a session.
 func (s *Server) CompleteGoogleOAuth(ctx context.Context, req *authv1.CompleteGoogleOAuthRequest) (*authv1.CompleteGoogleOAuthResponse, error) {
-	if s.serviceAuth.Enabled && !IsTrustedService(ctx) {
-		return nil, status.Error(codes.Unauthenticated, "trusted service authentication required")
-	}
 	if req == nil {
 		return nil, status.Error(codes.InvalidArgument, "request body cannot be empty")
 	}
-	if s.googleOAuth == nil || !s.googleOAuth.Configured() {
-		return nil, status.Error(codes.FailedPrecondition, "google oauth is not configured")
-	}
-	code := strings.TrimSpace(req.GetCode())
-	if code == "" {
-		return nil, status.Error(codes.InvalidArgument, "code is required")
-	}
-	verifier := strings.TrimSpace(req.GetCodeVerifier())
-	if verifier == "" {
-		if md, ok := metadata.FromIncomingContext(ctx); ok {
-			if vals := md.Get("x-code-verifier"); len(vals) > 0 {
-				verifier = strings.TrimSpace(vals[0])
-			}
-		}
-	}
-
-	if s.regService == nil {
-		return nil, status.Error(codes.Unimplemented, "registration service not configured")
-	}
-	if s.sessionService == nil {
-		return nil, status.Error(codes.Unimplemented, "session service not configured")
-	}
-
-	profile, err := s.googleOAuth.ExchangeAndFetchProfile(ctx, code, verifier)
+	res, err := s.completeOAuth(ctx, oauthCompletionInput{
+		providerName: "google",
+		provider:     s.googleOAuth,
+		notConfigErr: oauth.ErrGoogleNotConfigured,
+		exchangeErr:  oauth.ErrGoogleExchangeFailed,
+		code:         req.GetCode(),
+		codeVerifier: req.GetCodeVerifier(),
+		state:        req.GetState(),
+		userAgent:    req.GetUserAgent(),
+		clientIP:     req.GetClientIp(),
+	})
 	if err != nil {
-		switch {
-		case errors.Is(err, oauth.ErrGoogleNotConfigured):
-			return nil, status.Error(codes.FailedPrecondition, "google oauth is not configured")
-		case errors.Is(err, domain.ErrOAuthEmailNotVerified):
-			return nil, status.Error(codes.PermissionDenied, "google email address is not verified")
-		case errors.Is(err, oauth.ErrGoogleExchangeFailed):
-			return nil, status.Error(codes.Unauthenticated, "google oauth authentication failed")
-		default:
-			log.Printf("internal google oauth exchange error: %v", err)
-			return nil, status.Error(codes.Internal, "internal server error")
-		}
+		return nil, err
 	}
-
-	u, err := s.regService.ResolveOAuthUser(ctx, *profile)
-	if err != nil {
-		switch {
-		case errors.Is(err, domain.ErrOAuthEmailNotVerified):
-			return nil, status.Error(codes.PermissionDenied, "google email address is not verified")
-		case errors.Is(err, domain.ErrUserNotActive):
-			return nil, status.Error(codes.PermissionDenied, "user account is not active")
-		case errors.Is(err, domain.ErrOAuthAccountConflict):
-			return nil, status.Error(codes.AlreadyExists, err.Error())
-		default:
-			log.Printf("internal google oauth resolve user error: %v", err)
-			return nil, status.Error(codes.Internal, "internal server error")
-		}
-	}
-
-	var userAgent *string
-	if ua := req.GetUserAgent(); ua != "" {
-		userAgent = &ua
-	} else if md, ok := getMetadata(ctx); ok {
-		if uas := md.Get("x-user-agent"); len(uas) > 0 && uas[0] != "" {
-			userAgent = &uas[0]
-		}
-	}
-	var clientIP *net.IP
-	if rawIP := req.GetClientIp(); rawIP != "" {
-		if parsed := net.ParseIP(rawIP); parsed != nil {
-			clientIP = &parsed
-		}
-	} else if md, ok := getMetadata(ctx); ok {
-		if ips := md.Get("x-client-ip"); len(ips) > 0 && ips[0] != "" {
-			if parsed := net.ParseIP(ips[0]); parsed != nil {
-				clientIP = &parsed
-			}
-		}
-	}
-
-	res, err := s.sessionService.CreateSessionForUser(ctx, u, userAgent, clientIP)
-	if err != nil {
-		log.Printf("internal google oauth session error: %v", err)
-		return nil, status.Error(codes.Internal, "internal server error")
-	}
-
 	return &authv1.CompleteGoogleOAuthResponse{
 		AccessToken:  res.AccessToken,
 		RefreshToken: res.RefreshToken,

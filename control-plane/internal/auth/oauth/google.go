@@ -2,13 +2,7 @@ package oauth
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/base64"
-	"encoding/json"
 	"errors"
-	"fmt"
-	"io"
-	"log"
 	"net/http"
 	"net/url"
 	"strings"
@@ -70,34 +64,25 @@ func (p *GoogleProvider) Start() (authorizeURL, state, codeVerifier string, err 
 	if !p.Configured() {
 		return "", "", "", ErrGoogleNotConfigured
 	}
-	state, err = randomBase64URL(32)
+	state, codeVerifier, challenge, err := generatePKCEState()
 	if err != nil {
 		return "", "", "", err
 	}
-	codeVerifier, err = randomBase64URL(32)
+	authorizeURL, err = buildAuthorizeURL(p.cfg.AuthorizeURL, url.Values{
+		"client_id":             {p.cfg.ClientID},
+		"redirect_uri":          {p.cfg.RedirectURL},
+		"response_type":         {"code"},
+		"scope":                 {"openid email profile"},
+		"state":                 {state},
+		"code_challenge":        {challenge},
+		"code_challenge_method": {"S256"},
+		"access_type":           {"offline"},
+		"prompt":                {"select_account"},
+	})
 	if err != nil {
 		return "", "", "", err
 	}
-	sum := sha256.Sum256([]byte(codeVerifier))
-	challenge := base64.RawURLEncoding.EncodeToString(sum[:])
-
-	u, err := url.Parse(p.cfg.AuthorizeURL)
-	if err != nil {
-		return "", "", "", fmt.Errorf("parse authorize url: %w", err)
-	}
-	q := u.Query()
-	q.Set("client_id", p.cfg.ClientID)
-	q.Set("redirect_uri", p.cfg.RedirectURL)
-	q.Set("response_type", "code")
-	q.Set("scope", "openid email profile")
-	q.Set("state", state)
-	q.Set("code_challenge", challenge)
-	q.Set("code_challenge_method", "S256")
-	q.Set("access_type", "offline")
-	q.Set("prompt", "select_account")
-	u.RawQuery = q.Encode()
-
-	return u.String(), state, codeVerifier, nil
+	return authorizeURL, state, codeVerifier, nil
 }
 
 // ExchangeAndFetchProfile exchanges an OAuth code + PKCE verifier for a Google access token
@@ -110,7 +95,15 @@ func (p *GoogleProvider) ExchangeAndFetchProfile(ctx context.Context, code, code
 		return nil, ErrGoogleExchangeFailed
 	}
 
-	accessToken, err := p.exchangeToken(ctx, code, codeVerifier)
+	form := url.Values{
+		"client_id":     {p.cfg.ClientID},
+		"client_secret": {p.cfg.ClientSecret},
+		"code":          {code},
+		"grant_type":    {"authorization_code"},
+		"redirect_uri":  {p.cfg.RedirectURL},
+		"code_verifier": {strings.TrimSpace(codeVerifier)},
+	}
+	accessToken, err := exchangeOAuthToken(ctx, p.cfg.HTTPClient, p.cfg.TokenURL, form, "google", ErrGoogleExchangeFailed)
 	if err != nil {
 		return nil, err
 	}
@@ -124,7 +117,7 @@ func (p *GoogleProvider) ExchangeAndFetchProfile(ctx context.Context, code, code
 		Email         string `json:"email"`
 		EmailVerified any    `json:"email_verified"`
 	}
-	if err := p.getJSON(ctx, p.cfg.UserInfoURL, accessToken, &googleUser); err != nil {
+	if err := fetchOAuthJSON(ctx, p.cfg.HTTPClient, p.cfg.UserInfoURL, accessToken, "application/json", "google", ErrGoogleExchangeFailed, &googleUser); err != nil {
 		return nil, err
 	}
 	if strings.TrimSpace(googleUser.Sub) == "" {
@@ -162,76 +155,4 @@ func (p *GoogleProvider) ExchangeAndFetchProfile(ctx context.Context, code, code
 		DisplayName:    displayName,
 		AvatarURL:      avatar,
 	}, nil
-}
-
-func (p *GoogleProvider) exchangeToken(ctx context.Context, code, codeVerifier string) (string, error) {
-	form := url.Values{
-		"client_id":     {p.cfg.ClientID},
-		"client_secret": {p.cfg.ClientSecret},
-		"code":          {code},
-		"grant_type":    {"authorization_code"},
-		"redirect_uri":  {p.cfg.RedirectURL},
-	}
-	if v := strings.TrimSpace(codeVerifier); v != "" {
-		form.Set("code_verifier", v)
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, p.cfg.TokenURL, strings.NewReader(form.Encode()))
-	if err != nil {
-		return "", fmt.Errorf("%w: %v", ErrGoogleExchangeFailed, err)
-	}
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	req.Header.Set("Accept", "application/json")
-
-	resp, err := p.cfg.HTTPClient.Do(req)
-	if err != nil {
-		return "", fmt.Errorf("%w: %v", ErrGoogleExchangeFailed, err)
-	}
-	defer resp.Body.Close()
-
-	bodyBytes, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<16))
-	if resp.StatusCode != http.StatusOK {
-		log.Printf("google oauth token exchange http status %d: %s", resp.StatusCode, string(bodyBytes))
-		return "", ErrGoogleExchangeFailed
-	}
-
-	var tokResp struct {
-		AccessToken      string `json:"access_token"`
-		Error            string `json:"error"`
-		ErrorDescription string `json:"error_description"`
-	}
-	if err := json.Unmarshal(bodyBytes, &tokResp); err != nil {
-		log.Printf("google oauth token exchange json decode error: %v (raw: %s)", err, string(bodyBytes))
-		return "", ErrGoogleExchangeFailed
-	}
-	if tokResp.Error != "" || strings.TrimSpace(tokResp.AccessToken) == "" {
-		log.Printf("google oauth token exchange rejected: error=%q description=%q", tokResp.Error, tokResp.ErrorDescription)
-		return "", ErrGoogleExchangeFailed
-	}
-	return tokResp.AccessToken, nil
-}
-
-func (p *GoogleProvider) getJSON(ctx context.Context, endpoint, accessToken string, dst any) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
-	if err != nil {
-		return fmt.Errorf("%w: %v", ErrGoogleExchangeFailed, err)
-	}
-	req.Header.Set("Authorization", "Bearer "+accessToken)
-	req.Header.Set("Accept", "application/json")
-
-	resp, err := p.cfg.HTTPClient.Do(req)
-	if err != nil {
-		return fmt.Errorf("%w: %v", ErrGoogleExchangeFailed, err)
-	}
-	defer resp.Body.Close()
-
-	bodyBytes, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	if resp.StatusCode != http.StatusOK {
-		log.Printf("google api error: endpoint=%s status=%d body=%s", endpoint, resp.StatusCode, string(bodyBytes))
-		return ErrGoogleExchangeFailed
-	}
-	if err := json.Unmarshal(bodyBytes, dst); err != nil {
-		log.Printf("google api decode error: endpoint=%s err=%v", endpoint, err)
-		return ErrGoogleExchangeFailed
-	}
-	return nil
 }

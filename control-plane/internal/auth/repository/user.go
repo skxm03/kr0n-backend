@@ -56,11 +56,13 @@ func NewPostgresUserRepository(pool *pgxpool.Pool) *PostgresUserRepository {
 // EmailVerificationToken and DomainEvent in a single atomic database transaction. If any insert fails,
 // the entire transaction is rolled back, leaving behind no partially initialized account.
 func (r *PostgresUserRepository) CreateWithPasswordAndVerificationToken(ctx context.Context, u *User, passwordHash string, token *Token, events ...DomainEvent) error {
-	tx, err := r.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
+	tx, owned, err := beginTxOrReuse(ctx, r.pool)
 	if err != nil {
-		return fmt.Errorf("begin transaction: %w", err)
+		return err
 	}
-	defer tx.Rollback(ctx)
+	if owned {
+		defer tx.Rollback(ctx)
+	}
 
 	const insertUserSQL = `
 		INSERT INTO users (id, email, display_name, avatar_url, status, created_at, updated_at)
@@ -122,8 +124,10 @@ func (r *PostgresUserRepository) CreateWithPasswordAndVerificationToken(ctx cont
 		}
 	}
 
-	if err := tx.Commit(ctx); err != nil {
-		return fmt.Errorf("commit transaction: %w", err)
+	if owned {
+		if err := tx.Commit(ctx); err != nil {
+			return fmt.Errorf("commit transaction: %w", err)
+		}
 	}
 
 	return nil
@@ -370,11 +374,13 @@ func (r *PostgresUserRepository) CreatePasswordResetToken(ctx context.Context, t
 // ConsumePasswordResetAndUpdatePassword atomically consumes a password reset token, updates the
 // user's password hash, clears login lockout state, and revokes all active sessions.
 func (r *PostgresUserRepository) ConsumePasswordResetAndUpdatePassword(ctx context.Context, tokenHash, newPasswordHash string, now time.Time) (uuid.UUID, error) {
-	tx, err := r.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
+	tx, owned, err := beginTxOrReuse(ctx, r.pool)
 	if err != nil {
-		return uuid.Nil, fmt.Errorf("begin transaction: %w", err)
+		return uuid.Nil, err
 	}
-	defer tx.Rollback(ctx)
+	if owned {
+		defer tx.Rollback(ctx)
+	}
 
 	const selectSQL = `
 		SELECT t.id, t.user_id, t.expires_at, t.consumed_at, u.status
@@ -459,8 +465,10 @@ func (r *PostgresUserRepository) ConsumePasswordResetAndUpdatePassword(ctx conte
 		return uuid.Nil, fmt.Errorf("revoke active user sessions: %w", err)
 	}
 
-	if err := tx.Commit(ctx); err != nil {
-		return uuid.Nil, fmt.Errorf("commit transaction: %w", err)
+	if owned {
+		if err := tx.Commit(ctx); err != nil {
+			return uuid.Nil, fmt.Errorf("commit transaction: %w", err)
+		}
 	}
 	return userID, nil
 }
@@ -474,7 +482,7 @@ func (r *PostgresUserRepository) UpdatePassword(ctx context.Context, userID uuid
 		    updated_at = $2
 		WHERE user_id = $3;
 	`
-	tag, err := r.pool.Exec(ctx, updateCredSQL, newPasswordHash, now, userID)
+	tag, err := querierFromContext(ctx, r.pool).Exec(ctx, updateCredSQL, newPasswordHash, now, userID)
 	if err != nil {
 		return fmt.Errorf("update password credentials: %w", err)
 	}
@@ -507,9 +515,9 @@ func (r *PostgresUserRepository) ResolveOAuthUser(ctx context.Context, profile O
 }
 
 func (r *PostgresUserRepository) resolveOAuthUserTx(ctx context.Context, profile OAuthProfile, now time.Time) (*User, bool, error) {
-	tx, err := r.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
+	tx, err := beginTxOrSavepoint(ctx, r.pool)
 	if err != nil {
-		return nil, false, fmt.Errorf("begin transaction: %w", err)
+		return nil, false, err
 	}
 	defer tx.Rollback(ctx)
 

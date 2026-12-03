@@ -93,6 +93,15 @@ func WithSessionRepository(sessionRepo repository.SessionRepository) UserOption 
 	}
 }
 
+// WithTxRunner wires a transactional coordinator so multi-repository mutations
+// (user signup + default org provisioning, OAuth signup + org provisioning, password change + session revocation)
+// execute inside a single atomic database transaction.
+func WithTxRunner(txRunner repository.TxRunner) UserOption {
+	return func(s *UserService) {
+		s.txRunner = txRunner
+	}
+}
+
 // WithLockoutPolicy configures the failed login attempt threshold and lockout duration.
 func WithLockoutPolicy(maxAttempts int, lockoutDuration time.Duration) UserOption {
 	return func(s *UserService) {
@@ -110,6 +119,7 @@ type UserService struct {
 	repo                 repository.UserRepository
 	sessionRepo          repository.SessionRepository
 	orgProvisioner       DefaultOrgProvisioner
+	txRunner             repository.TxRunner
 	hasher               PasswordHasher
 	notifier             OutboxNotifier
 	audit                AuditRecorder
@@ -143,9 +153,16 @@ func newUUIDv7() uuid.UUID {
 	return uuid.New()
 }
 
+func (s *UserService) runInTx(ctx context.Context, fn func(ctx context.Context) error) error {
+	if s.txRunner != nil {
+		return s.txRunner.WithTx(ctx, fn)
+	}
+	return fn(ctx)
+}
+
 // Register validates parameters, applies password policies, computes password hash,
-// generates a verification token, and persists user, credentials, verification token, and
-// outbox event atomically in a single database transaction.
+// generates a verification token, and persists user, credentials, verification token,
+// default organization, and outbox event atomically in a single database transaction.
 func (s *UserService) Register(ctx context.Context, params RegisterParams) (*domain.User, error) {
 	if err := s.hasher.ValidatePolicy(params.Password); err != nil {
 		return nil, err
@@ -182,14 +199,18 @@ func (s *UserService) Register(ctx context.Context, params RegisterParams) (*dom
 		RawToken: rawToken,
 	}
 
-	if err := s.repo.CreateWithPasswordAndVerificationToken(ctx, newUser, hash, token, ev); err != nil {
-		return nil, err
-	}
-
-	if s.orgProvisioner != nil {
-		if _, err := s.orgProvisioner.ProvisionDefaultOrg(ctx, newUser.ID, newUser.DisplayName, newUser.Email); err != nil {
-			return nil, fmt.Errorf("provision default organization: %w", err)
+	if err := s.runInTx(ctx, func(txCtx context.Context) error {
+		if err := s.repo.CreateWithPasswordAndVerificationToken(txCtx, newUser, hash, token, ev); err != nil {
+			return err
 		}
+		if s.orgProvisioner != nil {
+			if _, err := s.orgProvisioner.ProvisionDefaultOrg(txCtx, newUser.ID, newUser.DisplayName, newUser.Email); err != nil {
+				return fmt.Errorf("provision default organization: %w", err)
+			}
+		}
+		return nil
+	}); err != nil {
+		return nil, err
 	}
 
 	if s.notifier != nil {
@@ -416,15 +437,21 @@ func (s *UserService) ConfirmPasswordReset(ctx context.Context, rawToken, newPas
 
 	tokenHash := domain.HashToken(rawToken)
 	now := time.Now().UTC()
-	userID, err := s.repo.ConsumePasswordResetAndUpdatePassword(ctx, tokenHash, newHash, now)
-	if err != nil {
-		return uuid.Nil, err
-	}
-
-	if s.sessionRepo != nil {
-		if err := s.sessionRepo.RevokeAllByUserID(ctx, userID, now); err != nil {
-			return uuid.Nil, fmt.Errorf("revoke user sessions after reset: %w", err)
+	var userID uuid.UUID
+	if err := s.runInTx(ctx, func(txCtx context.Context) error {
+		var err error
+		userID, err = s.repo.ConsumePasswordResetAndUpdatePassword(txCtx, tokenHash, newHash, now)
+		if err != nil {
+			return err
 		}
+		if s.sessionRepo != nil {
+			if err := s.sessionRepo.RevokeAllByUserID(txCtx, userID, now); err != nil {
+				return fmt.Errorf("revoke user sessions after reset: %w", err)
+			}
+		}
+		return nil
+	}); err != nil {
+		return uuid.Nil, err
 	}
 
 	s.recordAudit(ctx, domain.AuditEvent{
@@ -465,20 +492,24 @@ func (s *UserService) ChangePassword(ctx context.Context, userID uuid.UUID, curr
 	}
 
 	now := time.Now().UTC()
-	if err := s.repo.UpdatePassword(ctx, userID, newHash, now); err != nil {
-		return err
-	}
-
-	if s.sessionRepo != nil {
-		if currentSessionID != nil && *currentSessionID != uuid.Nil {
-			if err := s.sessionRepo.RevokeAllExcept(ctx, userID, *currentSessionID, now); err != nil {
-				return err
-			}
-		} else {
-			if err := s.sessionRepo.RevokeAllByUserID(ctx, userID, now); err != nil {
-				return err
+	if err := s.runInTx(ctx, func(txCtx context.Context) error {
+		if err := s.repo.UpdatePassword(txCtx, userID, newHash, now); err != nil {
+			return err
+		}
+		if s.sessionRepo != nil {
+			if currentSessionID != nil && *currentSessionID != uuid.Nil {
+				if err := s.sessionRepo.RevokeAllExcept(txCtx, userID, *currentSessionID, now); err != nil {
+					return err
+				}
+			} else {
+				if err := s.sessionRepo.RevokeAllByUserID(txCtx, userID, now); err != nil {
+					return err
+				}
 			}
 		}
+		return nil
+	}); err != nil {
+		return err
 	}
 
 	s.recordAudit(ctx, domain.AuditEvent{
@@ -521,15 +552,21 @@ func (s *UserService) ResolveOAuthUser(ctx context.Context, profile domain.OAuth
 		profile.DisplayName = profile.DisplayName[:100]
 	}
 
-	u, err := s.repo.ResolveOAuthUser(ctx, profile, time.Now().UTC())
-	if err != nil {
-		return nil, err
-	}
-
-	if s.orgProvisioner != nil {
-		if _, err := s.orgProvisioner.ProvisionDefaultOrg(ctx, u.ID, u.DisplayName, u.Email); err != nil {
-			return nil, fmt.Errorf("provision default organization for oauth user: %w", err)
+	var u *domain.User
+	if err := s.runInTx(ctx, func(txCtx context.Context) error {
+		var err error
+		u, err = s.repo.ResolveOAuthUser(txCtx, profile, time.Now().UTC())
+		if err != nil {
+			return err
 		}
+		if s.orgProvisioner != nil {
+			if _, err := s.orgProvisioner.ProvisionDefaultOrg(txCtx, u.ID, u.DisplayName, u.Email); err != nil {
+				return fmt.Errorf("provision default organization for oauth user: %w", err)
+			}
+		}
+		return nil
+	}); err != nil {
+		return nil, err
 	}
 
 	s.recordAudit(ctx, domain.AuditEvent{
