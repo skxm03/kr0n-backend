@@ -4,18 +4,13 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
-	"crypto/tls"
-	"crypto/x509"
 	"errors"
 	"fmt"
 	"log"
-	"net"
-	"os"
-	"time"
+	"sync"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"google.golang.org/grpc"
-	"google.golang.org/grpc/credentials"
 
 	authv1 "github.com/skxm03/kr0n-backend/control-plane/gen/auth/v1"
 	"github.com/skxm03/kr0n-backend/control-plane/internal/auth/config"
@@ -27,7 +22,9 @@ import (
 	"github.com/skxm03/kr0n-backend/control-plane/internal/auth/service"
 	"github.com/skxm03/kr0n-backend/control-plane/internal/database"
 	"github.com/skxm03/kr0n-backend/control-plane/internal/email"
+	"github.com/skxm03/kr0n-backend/control-plane/internal/grpcruntime"
 	pkgAudit "github.com/skxm03/kr0n-backend/control-plane/pkg/audit"
+	"github.com/skxm03/kr0n-backend/control-plane/pkg/grpcauth"
 )
 
 // App encapsulates the Auth gRPC service dependencies and lifecycle.
@@ -62,20 +59,13 @@ func NewApp(ctx context.Context, cfg *config.Config) (*App, error) {
 	outboxPublisher := outbox.NewEmailPublisher(emailEnqueuer)
 	outboxWorker := outbox.NewWorker(outboxRepo, outboxPublisher, outbox.DefaultConfig())
 
-	var auditEmitter pkgAudit.Emitter
-	if cfg.AuditRabbitMQURL != "" {
-		auditEmitter, err = pkgAudit.NewRabbitMQEmitter(pkgAudit.EmitterConfig{
-			AMQPURL:      cfg.AuditRabbitMQURL,
-			ServiceName:  "auth",
-			ExchangeName: cfg.AuditExchangeName,
-		})
-		if err != nil {
-			if rmqSender != nil {
-				_ = rmqSender.Close()
-			}
-			dbPool.Close()
-			return nil, fmt.Errorf("connect audit rabbitmq emitter: %w", err)
+	auditEmitter, err := grpcruntime.InitAuditEmitter("auth", cfg.AuditRabbitMQURL, cfg.AuditExchangeName)
+	if err != nil {
+		if rmqSender != nil {
+			_ = rmqSender.Close()
 		}
+		dbPool.Close()
+		return nil, err
 	}
 
 	auditRepo := repository.NewPostgresAuditRepository(dbPool)
@@ -107,7 +97,7 @@ func NewApp(ctx context.Context, cfg *config.Config) (*App, error) {
 		service.WithRequireVerifiedEmail(cfg.RequireVerifiedEmail),
 	)
 
-	isDev := cfg.Env == "dev" || cfg.Env == "development"
+	isDev := grpcruntime.IsDev(cfg.Env)
 
 	var jwtPrivateKey ed25519.PrivateKey
 	if cfg.JWTPrivateKey != "" {
@@ -160,59 +150,31 @@ func NewApp(ctx context.Context, cfg *config.Config) (*App, error) {
 		service.WithOrgAuditRecorder(auditService),
 	)
 
-	serviceAuthConfig := handlers.ServiceAuthConfig{
-		Enabled:            !isDev || cfg.AuthGRPCClientCAFile != "",
-		RequireClientCert:  !isDev || cfg.AuthGRPCClientCAFile != "",
-		AllowedClientNames: cfg.AuthGRPCAllowedClients,
-		AllowInsecureDev:   isDev && cfg.AuthGRPCClientCAFile == "",
-	}
-
-	grpcHandler := handlers.NewServer(
-		userService,
-		sessionService,
-		handlers.WithJWKS(jwtSigner.PublicJWK()),
-		handlers.WithGitHubOAuth(githubOAuth),
-		handlers.WithGoogleOAuth(googleOAuth),
-		handlers.WithOrgService(orgService),
-		handlers.WithAuditService(auditService),
-		handlers.WithServiceAuthConfig(serviceAuthConfig),
-	)
-
-	var serverOpts []grpc.ServerOption
-	if cfg.AuthGRPCTLSCertFile != "" && cfg.AuthGRPCTLSKeyFile != "" {
-		cert, err := tls.LoadX509KeyPair(cfg.AuthGRPCTLSCertFile, cfg.AuthGRPCTLSKeyFile)
-		if err != nil {
-			cleanup()
-			return nil, fmt.Errorf("load auth server cert/key: %w", err)
-		}
-		tlsConfig := &tls.Config{
-			Certificates: []tls.Certificate{cert},
-			MinVersion:   tls.VersionTLS12,
-		}
-		if cfg.AuthGRPCClientCAFile != "" {
-			caPEM, err := os.ReadFile(cfg.AuthGRPCClientCAFile)
-			if err != nil {
-				cleanup()
-				return nil, fmt.Errorf("read client ca file: %w", err)
-			}
-			pool := x509.NewCertPool()
-			if !pool.AppendCertsFromPEM(caPEM) {
-				cleanup()
-				return nil, errors.New("failed to parse client ca cert: file contains no valid certificates")
-			}
-			tlsConfig.ClientCAs = pool
-			tlsConfig.ClientAuth = tls.RequireAndVerifyClientCert
-		}
-		serverOpts = append(serverOpts, grpc.Creds(credentials.NewTLS(tlsConfig)))
-	} else if !isDev {
+	grpcServer, _, err := grpcruntime.NewServer(grpcruntime.ServerSpec{
+		ServiceName:       "auth",
+		Env:               cfg.Env,
+		TLSCertFile:       cfg.AuthGRPCTLSCertFile,
+		TLSKeyFile:        cfg.AuthGRPCTLSKeyFile,
+		ClientCAFile:      cfg.AuthGRPCClientCAFile,
+		AllowedClients:    cfg.AuthGRPCAllowedClients,
+		IsProtectedMethod: handlers.IsProtectedMethod,
+	}, func(srv *grpc.Server, serviceAuthConfig grpcauth.ServiceAuthConfig) {
+		grpcHandler := handlers.NewServer(
+			userService,
+			sessionService,
+			handlers.WithJWKS(jwtSigner.PublicJWK()),
+			handlers.WithGitHubOAuth(githubOAuth),
+			handlers.WithGoogleOAuth(googleOAuth),
+			handlers.WithOrgService(orgService),
+			handlers.WithAuditService(auditService),
+			handlers.WithServiceAuthConfig(serviceAuthConfig),
+		)
+		authv1.RegisterAuthServiceServer(srv, grpcHandler)
+	})
+	if err != nil {
 		cleanup()
-		return nil, errors.New("plaintext gRPC is only allowed when KR0N_ENV=dev")
+		return nil, err
 	}
-
-	serverOpts = append(serverOpts, grpc.UnaryInterceptor(handlers.NewServiceAuthInterceptor(serviceAuthConfig)))
-
-	grpcServer := grpc.NewServer(serverOpts...)
-	authv1.RegisterAuthServiceServer(grpcServer, grpcHandler)
 
 	return &App{
 		cfg:          cfg,
@@ -235,9 +197,13 @@ func (a *App) Run(ctx context.Context) error {
 	}
 
 	workerCtx, cancelWorker := context.WithCancel(ctx)
+	var workerWG sync.WaitGroup
+	defer workerWG.Wait()
 	defer cancelWorker()
 
+	workerWG.Add(1)
 	go func() {
+		defer workerWG.Done()
 		log.Println("auth outbox background worker starting...")
 		if err := a.outboxWorker.Start(workerCtx); err != nil && !errors.Is(err, context.Canceled) {
 			log.Printf("auth outbox background worker error: %v", err)
@@ -245,39 +211,5 @@ func (a *App) Run(ctx context.Context) error {
 		log.Println("auth outbox background worker stopped")
 	}()
 
-	lis, err := net.Listen("tcp", a.cfg.AuthGRPCAddr)
-	if err != nil {
-		return err
-	}
-	defer lis.Close()
-
-	errChan := make(chan error, 1)
-	go func() {
-		log.Printf("auth gRPC service listening on %s", a.cfg.AuthGRPCAddr)
-		if err := a.grpcServer.Serve(lis); err != nil && !errors.Is(err, grpc.ErrServerStopped) {
-			errChan <- err
-		}
-		close(errChan)
-	}()
-
-	select {
-	case <-ctx.Done():
-		log.Println("shutting down auth gRPC service gracefully...")
-		stopped := make(chan struct{})
-		go func() {
-			a.grpcServer.GracefulStop()
-			close(stopped)
-		}()
-
-		select {
-		case <-stopped:
-			log.Println("auth gRPC service stopped successfully")
-		case <-time.After(10 * time.Second):
-			log.Println("auth gRPC graceful shutdown timed out, forcing stop")
-			a.grpcServer.Stop()
-		}
-		return nil
-	case err := <-errChan:
-		return err
-	}
+	return grpcruntime.Serve(ctx, "auth", a.cfg.AuthGRPCAddr, a.grpcServer)
 }

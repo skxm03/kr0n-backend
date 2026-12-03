@@ -2,17 +2,16 @@ package handlers
 
 import (
 	"context"
-	"log"
 	"net"
 	"strings"
 
-	"github.com/google/uuid"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 
 	authv1 "github.com/skxm03/kr0n-backend/control-plane/gen/auth/v1"
 	"github.com/skxm03/kr0n-backend/control-plane/internal/auth/domain"
+	"github.com/skxm03/kr0n-backend/control-plane/pkg/authz"
 	"github.com/skxm03/kr0n-backend/control-plane/pkg/grpcauth"
 )
 
@@ -72,47 +71,20 @@ func (s *Server) ParseCallerPrincipal(ctx context.Context, c *authv1.CallerPrinc
 	}
 
 	if c != nil && strings.TrimSpace(c.GetUserId()) != "" {
-		uid, err := uuid.Parse(strings.TrimSpace(c.GetUserId()))
+		p, err := authz.FromCallerPrincipal(c)
 		if err != nil {
-			return domain.Principal{}, status.Error(codes.InvalidArgument, "invalid caller user_id")
+			return domain.Principal{}, status.Error(codes.InvalidArgument, err.Error())
 		}
-
-		p := domain.Principal{
-			UserID:           uid,
-			Kind:             c.GetKind(),
-			TokenPermissions: c.GetTokenPermissions(),
-		}
-		if rawOrg := strings.TrimSpace(c.GetTokenOrgId()); rawOrg != "" {
-			if oid, err := uuid.Parse(rawOrg); err == nil {
-				p.TokenOrgID = &oid
-			}
-		}
-		if rawSess := strings.TrimSpace(c.GetSessionId()); rawSess != "" {
-			if sid, err := uuid.Parse(rawSess); err == nil {
-				p.SessionID = &sid
-			}
-		}
-
 		return p, nil
 	}
 
 	if IsTrustedService(ctx) {
 		if pass, ok := grpcauth.ExtractPassportMetadata(ctx); ok {
-			return domain.Principal{
-				UserID:           pass.UserID,
-				Kind:             pass.Kind,
-				TokenOrgID:       pass.OrgID,
-				SessionID:        pass.SessionID,
-				TokenPermissions: pass.Permissions,
-			}, nil
+			return authz.FromPassport(pass), nil
 		}
 	}
 
 	return domain.Principal{}, status.Error(codes.Unauthenticated, "authentication required: missing caller passport")
-}
-
-func (s *Server) parseCallerPrincipal(ctx context.Context, c *authv1.CallerPrincipal) (domain.Principal, error) {
-	return s.ParseCallerPrincipal(ctx, c)
 }
 
 func actorTypeFromPrincipal(p domain.Principal) string {
@@ -120,28 +92,4 @@ func actorTypeFromPrincipal(p domain.Principal) string {
 		return domain.ActorTypeAPIToken
 	}
 	return domain.ActorTypeUser
-}
-
-// recordAudit logs an audit event if auditService is configured.
-func (s *Server) recordAudit(ctx context.Context, ev domain.AuditEvent) {
-	if s.auditService == nil {
-		return
-	}
-	if ev.IPAddress == nil {
-		ev.IPAddress = extractClientIP(ctx, "")
-	}
-	if ev.UserAgent == nil {
-		ev.UserAgent = extractUserAgent(ctx, "")
-	}
-	if reqID := metadataValue(ctx, "x-request-id"); reqID != "" {
-		if ev.Metadata == nil {
-			ev.Metadata = map[string]any{}
-		}
-		if _, exists := ev.Metadata["request_id"]; !exists {
-			ev.Metadata["request_id"] = reqID
-		}
-	}
-	if err := s.auditService.Record(ctx, ev); err != nil {
-		log.Printf("audit event write error (%s): %v", ev.Action, err)
-	}
 }

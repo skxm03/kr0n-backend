@@ -124,7 +124,17 @@ func (w *wrappedServerStream) Context() context.Context {
 	return w.ctx
 }
 
-// Passport holds identity propagated via X-Passport-* transport headers or proto payloads.
+// PassportClaims holds any X-Passport-* metadata claims present on an incoming gRPC context.
+// Unlike Passport, UserID may be nil for anonymous or system-originated audit contexts.
+type PassportClaims struct {
+	UserID      *uuid.UUID
+	Kind        string
+	OrgID       *uuid.UUID
+	SessionID   *uuid.UUID
+	Permissions []string
+}
+
+// Passport holds authenticated user identity propagated via X-Passport-* transport headers or proto payloads.
 type Passport struct {
 	UserID      uuid.UUID
 	Kind        string
@@ -133,12 +143,12 @@ type Passport struct {
 	Permissions []string
 }
 
-// ExtractPassportMetadata extracts and parses X-Passport-* headers from incoming gRPC metadata.
-// It returns (Passport, true) if a valid user ID was found, or (Passport, false) if absent or invalid.
-func ExtractPassportMetadata(ctx context.Context) (Passport, bool) {
+// ExtractPassportClaims parses all valid X-Passport-* headers from incoming gRPC metadata.
+// It returns (claims, true) whenever incoming metadata exists on ctx, or (zero, false) if absent.
+func ExtractPassportClaims(ctx context.Context) (PassportClaims, bool) {
 	md, ok := metadata.FromIncomingContext(ctx)
 	if !ok {
-		return Passport{}, false
+		return PassportClaims{}, false
 	}
 	get := func(key string) string {
 		vals := md.Get(key)
@@ -147,29 +157,23 @@ func ExtractPassportMetadata(ctx context.Context) (Passport, bool) {
 		}
 		return ""
 	}
-	rawUID := get("x-passport-user-id")
-	if rawUID == "" {
-		return Passport{}, false
+
+	claims := PassportClaims{
+		Kind: get("x-passport-kind"),
 	}
-	uid, err := uuid.Parse(rawUID)
-	if err != nil {
-		return Passport{}, false
-	}
-	p := Passport{
-		UserID: uid,
-		Kind:   get("x-passport-kind"),
-	}
-	if p.Kind == "" {
-		p.Kind = "session"
+	if rawUID := get("x-passport-user-id"); rawUID != "" {
+		if uid, err := uuid.Parse(rawUID); err == nil {
+			claims.UserID = &uid
+		}
 	}
 	if rawOrg := get("x-passport-org-id"); rawOrg != "" {
 		if oid, err := uuid.Parse(rawOrg); err == nil {
-			p.OrgID = &oid
+			claims.OrgID = &oid
 		}
 	}
 	if rawSess := get("x-passport-session-id"); rawSess != "" {
 		if sid, err := uuid.Parse(rawSess); err == nil {
-			p.SessionID = &sid
+			claims.SessionID = &sid
 		}
 	}
 	roles := get("x-passport-roles")
@@ -177,12 +181,31 @@ func ExtractPassportMetadata(ctx context.Context) (Passport, bool) {
 		roles = get("x-passport-permissions")
 	}
 	if roles != "" {
-		parts := strings.Split(roles, ",")
-		for _, part := range parts {
+		for _, part := range strings.Split(roles, ",") {
 			if s := strings.TrimSpace(part); s != "" {
-				p.Permissions = append(p.Permissions, s)
+				claims.Permissions = append(claims.Permissions, s)
 			}
 		}
 	}
-	return p, true
+	return claims, true
+}
+
+// ExtractPassportMetadata extracts and parses X-Passport-* headers from incoming gRPC metadata.
+// It returns (Passport, true) if a valid user ID was found, or (Passport, false) if absent or invalid.
+func ExtractPassportMetadata(ctx context.Context) (Passport, bool) {
+	claims, ok := ExtractPassportClaims(ctx)
+	if !ok || claims.UserID == nil || *claims.UserID == uuid.Nil {
+		return Passport{}, false
+	}
+	kind := claims.Kind
+	if kind == "" {
+		kind = "session"
+	}
+	return Passport{
+		UserID:      *claims.UserID,
+		Kind:        kind,
+		OrgID:       claims.OrgID,
+		SessionID:   claims.SessionID,
+		Permissions: claims.Permissions,
+	}, true
 }

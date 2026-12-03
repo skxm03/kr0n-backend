@@ -51,11 +51,19 @@ func NewAuthClientAuthorizer(client authv1.AuthServiceClient) *AuthClientAuthori
 }
 
 func (a *AuthClientAuthorizer) CheckPermission(ctx context.Context, p Principal, orgID uuid.UUID, permission string) (bool, error) {
+	caller := &authv1.CallerPrincipal{
+		UserId:           p.UserID.String(),
+		Kind:             p.Kind,
+		TokenPermissions: p.TokenPermissions,
+	}
+	if p.TokenOrgID != nil {
+		caller.TokenOrgId = p.TokenOrgID.String()
+	}
+	if p.SessionID != nil {
+		caller.SessionId = p.SessionID.String()
+	}
 	resp, err := a.client.CheckPermission(ctx, &authv1.CheckPermissionRequest{
-		Caller: &authv1.CallerPrincipal{
-			UserId: p.UserID.String(),
-			Kind:   p.Kind,
-		},
+		Caller:     caller,
 		OrgId:      orgID.String(),
 		Permission: permission,
 	})

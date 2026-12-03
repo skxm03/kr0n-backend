@@ -2,20 +2,13 @@ package github
 
 import (
 	"context"
-	"crypto/tls"
-	"crypto/x509"
-	"errors"
 	"fmt"
-	"log"
-	"net"
-	"os"
+	"net/http"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"google.golang.org/grpc"
-	"google.golang.org/grpc/credentials"
-	"google.golang.org/grpc/credentials/insecure"
 
 	authv1 "github.com/skxm03/kr0n-backend/control-plane/gen/auth/v1"
 	githubv1 "github.com/skxm03/kr0n-backend/control-plane/gen/github/v1"
@@ -26,7 +19,9 @@ import (
 	"github.com/skxm03/kr0n-backend/control-plane/internal/github/repository"
 	"github.com/skxm03/kr0n-backend/control-plane/internal/github/service"
 	"github.com/skxm03/kr0n-backend/control-plane/internal/github/webhook"
+	"github.com/skxm03/kr0n-backend/control-plane/internal/grpcruntime"
 	pkgAudit "github.com/skxm03/kr0n-backend/control-plane/pkg/audit"
+	"github.com/skxm03/kr0n-backend/control-plane/pkg/grpcauth"
 )
 
 // App manages the GitHub microservice lifecycle and dependencies.
@@ -87,12 +82,19 @@ func (a *auditEmitterAdapter) Record(ctx context.Context, orgID, action, resourc
 
 // NewApp initializes dependencies, Auth Service gRPC client, GitHub REST client, and gRPC server.
 func NewApp(ctx context.Context, cfg *config.Config) (*App, error) {
-	authDialOpts, err := buildAuthDialOptions(cfg)
+	creds, err := grpcruntime.NewDialCredentials(grpcruntime.ClientTLSConfig{
+		Enabled:            cfg.TLSEnabled,
+		CertFile:           cfg.TLSCertFile,
+		KeyFile:            cfg.TLSKeyFile,
+		CAFile:             cfg.TLSCAFile,
+		ServerName:         cfg.AuthGRPCServerName,
+		InsecureSkipVerify: cfg.InsecureDevSkipVerify,
+	})
 	if err != nil {
 		return nil, fmt.Errorf("build auth dial options: %w", err)
 	}
 
-	authConn, err := grpc.DialContext(ctx, cfg.AuthGRPCAddr, authDialOpts...)
+	authConn, err := grpc.NewClient(cfg.AuthGRPCAddr, grpc.WithTransportCredentials(creds))
 	if err != nil {
 		return nil, fmt.Errorf("dial auth service (%s): %w", cfg.AuthGRPCAddr, err)
 	}
@@ -135,11 +137,15 @@ func NewApp(ctx context.Context, cfg *config.Config) (*App, error) {
 	authClient := authv1.NewAuthServiceClient(authConn)
 	authorizer := &authAuthorizer{client: authClient}
 
-	ghClient := client.NewHTTPClient(
-		cfg.GitHubAPIURL,
+	var ghClientOpts []client.Option
+	if cfg.HTTPTimeout > 0 {
+		ghClientOpts = append(ghClientOpts, client.WithHTTPClient(&http.Client{Timeout: cfg.HTTPTimeout}))
+	}
+	ghClientOpts = append(ghClientOpts,
 		client.WithCacheTTL(cfg.CacheTTL),
 		client.WithMaxResponseBytes(cfg.MaxResponseBytes),
 	)
+	ghClient := client.NewHTTPClient(cfg.GitHubAPIURL, ghClientOpts...)
 
 	svc := service.NewService(
 		service.WithAuthorizer(authorizer),
@@ -148,21 +154,23 @@ func NewApp(ctx context.Context, cfg *config.Config) (*App, error) {
 		service.WithGitHubClient(ghClient),
 	)
 
-	var auditEmitter pkgAudit.Emitter
-	if cfg.AuditRabbitMQURL != "" {
-		emitter, err := pkgAudit.NewRabbitMQEmitter(pkgAudit.EmitterConfig{
-			AMQPURL:      cfg.AuditRabbitMQURL,
-			ServiceName:  "github",
-			ExchangeName: cfg.AuditExchangeName,
-		})
-		if err != nil {
-			if dbPool != nil {
-				dbPool.Close()
-			}
-			_ = authConn.Close()
-			return nil, fmt.Errorf("connect github audit rabbitmq emitter: %w", err)
+	auditEmitter, err := grpcruntime.InitAuditEmitter("github", cfg.AuditRabbitMQURL, cfg.AuditExchangeName)
+	if err != nil {
+		if dbPool != nil {
+			dbPool.Close()
 		}
-		auditEmitter = emitter
+		_ = authConn.Close()
+		return nil, err
+	}
+
+	cleanup := func() {
+		if auditEmitter != nil {
+			_ = auditEmitter.Close()
+		}
+		if dbPool != nil {
+			dbPool.Close()
+		}
+		_ = authConn.Close()
 	}
 
 	webhookHandler := webhook.NewWebhookHandler(
@@ -175,51 +183,36 @@ func NewApp(ctx context.Context, cfg *config.Config) (*App, error) {
 
 	handler := handlers.NewServer(svc, handlers.WithAuditEmitter(auditEmitter))
 
-	var serverOpts []grpc.ServerOption
-	if cfg.TLSEnabled {
-		cert, err := tls.LoadX509KeyPair(cfg.TLSCertFile, cfg.TLSKeyFile)
-		if err != nil {
-			if dbPool != nil {
-				dbPool.Close()
-			}
-			_ = authConn.Close()
-			return nil, fmt.Errorf("load server tls cert/key: %w", err)
-		}
-		tlsCfg := &tls.Config{
-			Certificates: []tls.Certificate{cert},
-			MinVersion:   tls.VersionTLS12,
-		}
-		if cfg.TLSCAFile != "" {
-			caPEM, err := os.ReadFile(cfg.TLSCAFile)
-			if err != nil {
-				if dbPool != nil {
-					dbPool.Close()
-				}
-				_ = authConn.Close()
-				return nil, fmt.Errorf("read ca cert file: %w", err)
-			}
-			pool := x509.NewCertPool()
-			if !pool.AppendCertsFromPEM(caPEM) {
-				if dbPool != nil {
-					dbPool.Close()
-				}
-				_ = authConn.Close()
-				return nil, errors.New("ca file contains no valid certificates")
-			}
-			tlsCfg.ClientCAs = pool
-			if cfg.TLSClientAuth {
-				tlsCfg.ClientAuth = tls.RequireAndVerifyClientCert
-			}
-		}
-		serverOpts = append(serverOpts, grpc.Creds(credentials.NewTLS(tlsCfg)))
-	}
-
+	var extraInterceptors []grpc.UnaryServerInterceptor
 	if auditEmitter != nil {
-		serverOpts = append(serverOpts, grpc.UnaryInterceptor(pkgAudit.UnaryServerInterceptor(auditEmitter, "github", nil)))
+		extraInterceptors = append(extraInterceptors, pkgAudit.UnaryServerInterceptor(auditEmitter, "github", nil))
 	}
 
-	grpcServer := grpc.NewServer(serverOpts...)
-	githubv1.RegisterGitHubServiceServer(grpcServer, handler)
+	var certFile, keyFile, clientCA string
+	if cfg.TLSEnabled {
+		certFile = cfg.TLSCertFile
+		keyFile = cfg.TLSKeyFile
+		clientCA = cfg.TLSCAFile
+	}
+	requireCert := cfg.TLSEnabled && cfg.TLSClientAuth
+
+	grpcServer, _, err := grpcruntime.NewServer(grpcruntime.ServerSpec{
+		ServiceName:            "github",
+		Env:                    cfg.Env,
+		TLSCertFile:            certFile,
+		TLSKeyFile:             keyFile,
+		ClientCAFile:           clientCA,
+		RequireClientCert:      &requireCert,
+		AllowPlaintextTLSMode:  true,
+		AllowedClients:         cfg.AllowedClients,
+		ExtraUnaryInterceptors: extraInterceptors,
+	}, func(srv *grpc.Server, _ grpcauth.ServiceAuthConfig) {
+		githubv1.RegisterGitHubServiceServer(srv, handler)
+	})
+	if err != nil {
+		cleanup()
+		return nil, err
+	}
 
 	return &App{
 		cfg:          cfg,
@@ -240,62 +233,5 @@ func (a *App) Run(ctx context.Context) error {
 		defer a.auditEmitter.Close()
 	}
 
-	addr := a.cfg.GRPCAddr
-	if addr == "" {
-		addr = ":" + a.cfg.GRPCPort
-	}
-	lis, err := net.Listen("tcp", addr)
-	if err != nil {
-		return fmt.Errorf("listen on %s: %w", addr, err)
-	}
-
-	errCh := make(chan error, 1)
-	go func() {
-		log.Printf("github microservice listening on %s", addr)
-		if err := a.grpcServer.Serve(lis); err != nil && !errors.Is(err, grpc.ErrServerStopped) {
-			errCh <- err
-		}
-		close(errCh)
-	}()
-
-	select {
-	case <-ctx.Done():
-		log.Println("shutting down github microservice...")
-		a.grpcServer.GracefulStop()
-		return nil
-	case err := <-errCh:
-		return err
-	}
-}
-
-func buildAuthDialOptions(cfg *config.Config) ([]grpc.DialOption, error) {
-	if cfg.TLSEnabled {
-		tlsCfg := &tls.Config{
-			MinVersion: tls.VersionTLS12,
-		}
-		if cfg.TLSCAFile != "" {
-			caPEM, err := os.ReadFile(cfg.TLSCAFile)
-			if err != nil {
-				return nil, fmt.Errorf("read ca cert file: %w", err)
-			}
-			pool := x509.NewCertPool()
-			if !pool.AppendCertsFromPEM(caPEM) {
-				return nil, errors.New("ca file contains no valid certificates")
-			}
-			tlsCfg.RootCAs = pool
-		}
-		if cfg.TLSCertFile != "" && cfg.TLSKeyFile != "" {
-			clientCert, err := tls.LoadX509KeyPair(cfg.TLSCertFile, cfg.TLSKeyFile)
-			if err != nil {
-				return nil, fmt.Errorf("load client cert/key for auth dial: %w", err)
-			}
-			tlsCfg.Certificates = []tls.Certificate{clientCert}
-		}
-		if cfg.InsecureDevSkipVerify {
-			tlsCfg.InsecureSkipVerify = true
-		}
-		return []grpc.DialOption{grpc.WithTransportCredentials(credentials.NewTLS(tlsCfg))}, nil
-	}
-
-	return []grpc.DialOption{grpc.WithTransportCredentials(insecure.NewCredentials())}, nil
+	return grpcruntime.Serve(ctx, "github", a.cfg.EffectiveGRPCAddr(), a.grpcServer)
 }

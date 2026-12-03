@@ -137,8 +137,8 @@ func TestBatchProcessor_SizeAndTimeoutFlushWithBoundedConcurrency(t *testing.T) 
 	}
 	close(deliveries)
 
-	if err := bp.Run(context.Background(), deliveries); err != nil {
-		t.Fatalf("Run() error: %v", err)
+	if err := bp.Run(context.Background(), deliveries); !errors.Is(err, ErrBrokerDisconnected) {
+		t.Fatalf("expected ErrBrokerDisconnected on channel close, got: %v", err)
 	}
 
 	if got := len(disp.dispatched); got != 4 {
@@ -212,8 +212,8 @@ func TestBatchProcessor_RetrySucceedsOnSecondAttempt(t *testing.T) {
 	}
 	close(deliveries)
 
-	if err := bp.Run(context.Background(), deliveries); err != nil {
-		t.Fatalf("Run() error: %v", err)
+	if err := bp.Run(context.Background(), deliveries); !errors.Is(err, ErrBrokerDisconnected) {
+		t.Fatalf("expected ErrBrokerDisconnected on channel close, got: %v", err)
 	}
 
 	ack.mu.Lock()

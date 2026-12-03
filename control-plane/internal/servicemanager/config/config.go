@@ -5,6 +5,8 @@ import (
 
 	"github.com/caarlos0/env/v11"
 	"github.com/joho/godotenv"
+
+	"github.com/skxm03/kr0n-backend/control-plane/internal/grpcruntime"
 )
 
 // Config holds configuration for the Service Manager microservice.
@@ -23,10 +25,7 @@ type Config struct {
 
 // EffectiveClientCAFile returns SERVICEMANAGER_GRPC_CLIENT_CA_FILE if set, falling back to AUTH_GRPC_CLIENT_CA_FILE.
 func (c *Config) EffectiveClientCAFile() string {
-	if c.ClientCAFile != "" {
-		return c.ClientCAFile
-	}
-	return c.FallbackClientCAFile
+	return grpcruntime.EffectiveClientCAFile(c.ClientCAFile, c.FallbackClientCAFile)
 }
 
 // LoadConfig parses environment variables into Config.

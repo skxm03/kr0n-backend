@@ -8,45 +8,27 @@ import (
 
 	"github.com/google/uuid"
 	"google.golang.org/grpc/metadata"
+
+	"github.com/skxm03/kr0n-backend/control-plane/pkg/grpcauth"
 )
 
 // ExtractPassport extracts identity passport claims injected by API Gateway into incoming gRPC metadata.
 func ExtractPassport(ctx context.Context) (userID *uuid.UUID, orgID *uuid.UUID, actorType string, roles []string) {
-	md, ok := metadata.FromIncomingContext(ctx)
+	claims, ok := grpcauth.ExtractPassportClaims(ctx)
 	if !ok {
 		return nil, nil, ActorTypeUser, nil
 	}
 
-	if rawUser := firstMD(md, "x-passport-user-id"); rawUser != "" {
-		if uid, err := uuid.Parse(rawUser); err == nil {
-			userID = &uid
-		}
-	}
-
-	if rawOrg := firstMD(md, "x-passport-org-id"); rawOrg != "" {
-		if oid, err := uuid.Parse(rawOrg); err == nil {
-			orgID = &oid
-		}
-	}
-
-	if kind := firstMD(md, "x-passport-kind"); kind != "" {
-		actorType = kind
-	} else if userID != nil {
+	switch {
+	case claims.Kind != "":
+		actorType = claims.Kind
+	case claims.UserID != nil:
 		actorType = ActorTypeUser
-	} else {
+	default:
 		actorType = ActorTypeSystem
 	}
 
-	if rawRoles := firstMD(md, "x-passport-roles"); rawRoles != "" {
-		for _, r := range strings.Split(rawRoles, ",") {
-			trimmed := strings.TrimSpace(r)
-			if trimmed != "" {
-				roles = append(roles, trimmed)
-			}
-		}
-	}
-
-	return userID, orgID, actorType, roles
+	return claims.UserID, claims.OrgID, actorType, claims.Permissions
 }
 
 // ExtractClientContext extracts network, user-agent, and trace IDs from incoming gRPC metadata.
@@ -110,4 +92,12 @@ func NewEventFromContext(
 	}
 
 	return ev, nil
+}
+
+func firstMD(md metadata.MD, key string) string {
+	vals := md.Get(key)
+	if len(vals) == 0 {
+		return ""
+	}
+	return strings.TrimSpace(vals[0])
 }

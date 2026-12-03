@@ -10,7 +10,6 @@ import (
 	"github.com/google/uuid"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 )
 
@@ -146,27 +145,16 @@ func UnaryServerInterceptor(emitter Emitter, serviceName string, extractor GRPCE
 			extracted = extractor(ctx, info.FullMethod, req)
 		}
 
-		if md, ok := metadata.FromIncomingContext(ctx); ok {
-			if extracted.OrganizationID == nil {
-				if rawOrg := firstMD(md, "x-passport-org-id"); rawOrg != "" {
-					if oid, err := uuid.Parse(rawOrg); err == nil {
-						extracted.OrganizationID = &oid
-					}
-				}
-			}
-			if extracted.Actor.UserID == nil {
-				if rawUser := firstMD(md, "x-passport-user-id"); rawUser != "" {
-					if uid, err := uuid.Parse(rawUser); err == nil {
-						extracted.Actor.UserID = &uid
-					}
-				}
-			}
-			if extracted.Actor.Type == "" {
-				if kind := firstMD(md, "x-passport-kind"); kind != "" {
-					extracted.Actor.Type = kind
-				} else if extracted.Actor.UserID != nil {
-					extracted.Actor.Type = ActorTypeUser
-				}
+		passUserID, passOrgID, passActorType, _ := ExtractPassport(ctx)
+		if extracted.OrganizationID == nil {
+			extracted.OrganizationID = passOrgID
+		}
+		if extracted.Actor.UserID == nil {
+			extracted.Actor.UserID = passUserID
+		}
+		if extracted.Actor.Type == "" {
+			if passUserID != nil || passOrgID != nil || passActorType != ActorTypeUser {
+				extracted.Actor.Type = passActorType
 			}
 		}
 
@@ -194,22 +182,9 @@ func UnaryServerInterceptor(emitter Emitter, serviceName string, extractor GRPCE
 			}
 		}
 
-		var ipPtr *net.IP
-		var uaPtr *string
-		reqID := strings.TrimSpace(extracted.RequestID)
-
-		if md, ok := metadata.FromIncomingContext(ctx); ok {
-			if rawIP := firstMD(md, "x-client-ip"); rawIP != "" {
-				if parsed := net.ParseIP(rawIP); parsed != nil {
-					ipPtr = &parsed
-				}
-			}
-			if ua := firstMD(md, "x-user-agent"); ua != "" {
-				uaPtr = &ua
-			}
-			if reqID == "" {
-				reqID = firstMD(md, "x-request-id")
-			}
+		clientCtx := ExtractClientContext(ctx)
+		if reqID := strings.TrimSpace(extracted.RequestID); reqID != "" {
+			clientCtx.RequestID = reqID
 		}
 
 		_ = emitter.Emit(ctx, Event{
@@ -223,11 +198,7 @@ func UnaryServerInterceptor(emitter Emitter, serviceName string, extractor GRPCE
 				ID:   targetID,
 				Name: extracted.Target.Name,
 			},
-			ClientContext: ClientContext{
-				IPAddress: ipPtr,
-				UserAgent: uaPtr,
-				RequestID: reqID,
-			},
+			ClientContext: clientCtx,
 			Metadata: map[string]any{
 				"grpc_method": info.FullMethod,
 				"grpc_code":   grpcCode.String(),
@@ -238,12 +209,4 @@ func UnaryServerInterceptor(emitter Emitter, serviceName string, extractor GRPCE
 
 		return resp, err
 	}
-}
-
-func firstMD(md metadata.MD, key string) string {
-	vals := md.Get(key)
-	if len(vals) == 0 {
-		return ""
-	}
-	return strings.TrimSpace(vals[0])
 }

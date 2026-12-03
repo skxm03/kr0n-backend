@@ -211,4 +211,18 @@ func TestExtractPassportMetadata(t *testing.T) {
 	if len(pass.Permissions) != 2 || pass.Permissions[0] != "project:read" || pass.Permissions[1] != "project:write" {
 		t.Fatalf("expected permissions [project:read, project:write], got %v", pass.Permissions)
 	}
+
+	// 4. Partial metadata without user-id preserves org/kind via ExtractPassportClaims
+	partialOrg := uuid.New()
+	partialCtx := metadata.NewIncomingContext(context.Background(), metadata.Pairs(
+		"x-passport-org-id", partialOrg.String(),
+		"x-passport-kind", "system",
+	))
+	claims, ok := grpcauth.ExtractPassportClaims(partialCtx)
+	if !ok {
+		t.Fatal("expected ExtractPassportClaims to return true when incoming metadata exists")
+	}
+	if claims.UserID != nil || claims.OrgID == nil || *claims.OrgID != partialOrg || claims.Kind != "system" {
+		t.Fatalf("unexpected partial claims: %+v", claims)
+	}
 }

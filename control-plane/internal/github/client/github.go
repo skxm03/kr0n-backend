@@ -15,6 +15,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/skxm03/kr0n-backend/control-plane/pkg/presets"
 )
 
 // Repository represents repository metadata returned by GitHub.
@@ -58,15 +60,6 @@ type DirectoryDiscoveryResult struct {
 	Children         []DirectoryInfo
 	Directories      []string
 	Presets          map[string]string
-}
-
-// FrameworkDetectionResult contains the detected framework identifier and suggested build commands.
-type FrameworkDetectionResult struct {
-	Framework                string // "nextjs" | "vite" | "golang" | "other"
-	SuggestedInstallCommand  string
-	SuggestedBuildCommand    string
-	SuggestedRunCommand      string
-	SuggestedOutputDirectory string
 }
 
 // Client defines the contract for communicating with GitHub REST endpoints.
@@ -385,7 +378,7 @@ func (c *HTTPClient) ExploreDirectory(ctx context.Context, token string, owner, 
 	}
 
 	// Detect current directory
-	currFramework := DetectFramework(dirFiles[normalizedTarget], fetchPackageJSONForDir(normalizedTarget))
+	currFramework := presets.DetectFramework(dirFiles[normalizedTarget], fetchPackageJSONForDir(normalizedTarget))
 	currChildrenSet := childDirs[normalizedTarget]
 	currChildren := make([]string, 0, len(currChildrenSet))
 	for ch := range currChildrenSet {
@@ -408,7 +401,7 @@ func (c *HTTPClient) ExploreDirectory(ctx context.Context, token string, owner, 
 	// Detect direct children
 	childInfos := make([]DirectoryInfo, 0, len(currChildren))
 	for _, ch := range currChildren {
-		chFramework := DetectFramework(dirFiles[ch], fetchPackageJSONForDir(ch))
+		chFramework := presets.DetectFramework(dirFiles[ch], fetchPackageJSONForDir(ch))
 		childInfos = append(childInfos, DirectoryInfo{
 			Path:                     ch,
 			Name:                     getBaseDir(ch),
@@ -432,7 +425,7 @@ func (c *HTTPClient) ExploreDirectory(ctx context.Context, token string, owner, 
 	presetsMap := make(map[string]string, len(allDirsList))
 	for _, d := range allDirsList {
 		// Use fast heuristic without blob calls for whole-tree preset map
-		presetsMap[d] = DetectFramework(dirFiles[d], nil).Framework
+		presetsMap[d] = presets.DetectPresetFromFiles(dirFiles[d])
 	}
 
 	return &DirectoryDiscoveryResult{
@@ -527,222 +520,6 @@ func (c *HTTPClient) GetFileContent(ctx context.Context, token, owner, repo, fil
 
 	c.setCache(cacheKey, data)
 	return data, nil
-}
-
-// DetectPresetFromFiles inspects manifest filenames present directly inside a directory
-// and returns "nextjs", "vite", "golang", or "other".
-func DetectPresetFromFiles(files []string) string {
-	res := DetectFramework(files, nil)
-	return res.Framework
-}
-
-type packageManager string
-
-const (
-	pmNPM  packageManager = "npm"
-	pmPNPM packageManager = "pnpm"
-	pmYarn packageManager = "yarn"
-	pmBun  packageManager = "bun"
-)
-
-func detectPackageManager(fileSet map[string]bool) packageManager {
-	if fileSet["pnpm-lock.yaml"] {
-		return pmPNPM
-	}
-	if fileSet["yarn.lock"] {
-		return pmYarn
-	}
-	if fileSet["bun.lockb"] || fileSet["bun.lock"] {
-		return pmBun
-	}
-	return pmNPM
-}
-
-func makeNextJSResult(pm packageManager) FrameworkDetectionResult {
-	switch pm {
-	case pmPNPM:
-		return FrameworkDetectionResult{
-			Framework:                "nextjs",
-			SuggestedInstallCommand:  "pnpm install",
-			SuggestedBuildCommand:    "pnpm run build",
-			SuggestedRunCommand:      "pnpm start",
-			SuggestedOutputDirectory: ".next",
-		}
-	case pmYarn:
-		return FrameworkDetectionResult{
-			Framework:                "nextjs",
-			SuggestedInstallCommand:  "yarn install",
-			SuggestedBuildCommand:    "yarn build",
-			SuggestedRunCommand:      "yarn start",
-			SuggestedOutputDirectory: ".next",
-		}
-	case pmBun:
-		return FrameworkDetectionResult{
-			Framework:                "nextjs",
-			SuggestedInstallCommand:  "bun install",
-			SuggestedBuildCommand:    "bun run build",
-			SuggestedRunCommand:      "bun start",
-			SuggestedOutputDirectory: ".next",
-		}
-	default:
-		return FrameworkDetectionResult{
-			Framework:                "nextjs",
-			SuggestedInstallCommand:  "npm install",
-			SuggestedBuildCommand:    "npm run build",
-			SuggestedRunCommand:      "npm start",
-			SuggestedOutputDirectory: ".next",
-		}
-	}
-}
-
-func makeViteResult(pm packageManager) FrameworkDetectionResult {
-	switch pm {
-	case pmPNPM:
-		return FrameworkDetectionResult{
-			Framework:                "vite",
-			SuggestedInstallCommand:  "pnpm install",
-			SuggestedBuildCommand:    "pnpm run build",
-			SuggestedRunCommand:      "pnpm run preview",
-			SuggestedOutputDirectory: "dist",
-		}
-	case pmYarn:
-		return FrameworkDetectionResult{
-			Framework:                "vite",
-			SuggestedInstallCommand:  "yarn install",
-			SuggestedBuildCommand:    "yarn build",
-			SuggestedRunCommand:      "yarn preview",
-			SuggestedOutputDirectory: "dist",
-		}
-	case pmBun:
-		return FrameworkDetectionResult{
-			Framework:                "vite",
-			SuggestedInstallCommand:  "bun install",
-			SuggestedBuildCommand:    "bun run build",
-			SuggestedRunCommand:      "bun run preview",
-			SuggestedOutputDirectory: "dist",
-		}
-	default:
-		return FrameworkDetectionResult{
-			Framework:                "vite",
-			SuggestedInstallCommand:  "npm install",
-			SuggestedBuildCommand:    "npm run build",
-			SuggestedRunCommand:      "npm run preview",
-			SuggestedOutputDirectory: "dist",
-		}
-	}
-}
-
-type packageJSON struct {
-	Dependencies    map[string]string `json:"dependencies"`
-	DevDependencies map[string]string `json:"devDependencies"`
-	Scripts         map[string]string `json:"scripts"`
-}
-
-// DetectFramework inspects manifest filenames and optionally package.json content to robustly
-// identify Vite, Next.js, Golang, or Other.
-func DetectFramework(files []string, fetchPackageJSON func() ([]byte, error)) FrameworkDetectionResult {
-	if len(files) == 0 {
-		return FrameworkDetectionResult{
-			Framework:                "other",
-			SuggestedInstallCommand:  "",
-			SuggestedBuildCommand:    "",
-			SuggestedRunCommand:      "",
-			SuggestedOutputDirectory: "",
-		}
-	}
-
-	fileSet := make(map[string]bool, len(files))
-	for _, f := range files {
-		fileSet[strings.ToLower(f)] = true
-	}
-
-	// 1. Golang check: go.mod, go.sum, main.go, or any .go file
-	hasGoFile := false
-	for f := range fileSet {
-		if strings.HasSuffix(f, ".go") {
-			hasGoFile = true
-			break
-		}
-	}
-	if fileSet["go.mod"] || fileSet["go.sum"] || hasGoFile {
-		return FrameworkDetectionResult{
-			Framework:                "golang",
-			SuggestedInstallCommand:  "go mod download",
-			SuggestedBuildCommand:    "go build -o out/app ./...",
-			SuggestedRunCommand:      "./out/app",
-			SuggestedOutputDirectory: "out",
-		}
-	}
-
-	pm := detectPackageManager(fileSet)
-
-	// 2. Next.js check by config files
-	if fileSet["next.config.js"] || fileSet["next.config.mjs"] || fileSet["next.config.ts"] {
-		return makeNextJSResult(pm)
-	}
-
-	// 3. Vite check by config files
-	if fileSet["vite.config.js"] || fileSet["vite.config.ts"] || fileSet["vite.config.mjs"] || fileSet["vite.config.cjs"] {
-		return makeViteResult(pm)
-	}
-
-	// 4. Ambiguous check: If package.json is present, inspect dependencies and scripts
-	if fileSet["package.json"] && fetchPackageJSON != nil {
-		if data, err := fetchPackageJSON(); err == nil && len(data) > 0 {
-			var pkg packageJSON
-			if err := json.Unmarshal(data, &pkg); err == nil {
-				isNext := false
-				isVite := false
-
-				if _, ok := pkg.Dependencies["next"]; ok {
-					isNext = true
-				} else if _, ok := pkg.DevDependencies["next"]; ok {
-					isNext = true
-				}
-
-				if _, ok := pkg.Dependencies["vite"]; ok {
-					isVite = true
-				} else if _, ok := pkg.DevDependencies["vite"]; ok {
-					isVite = true
-				}
-
-				if !isNext && !isVite {
-					for _, cmd := range pkg.Scripts {
-						cmdLower := strings.ToLower(cmd)
-						if strings.Contains(cmdLower, "next ") || strings.HasPrefix(cmdLower, "next") {
-							isNext = true
-							break
-						}
-						if strings.Contains(cmdLower, "vite ") || strings.HasPrefix(cmdLower, "vite") {
-							isVite = true
-							break
-						}
-					}
-				}
-
-				if isNext {
-					return makeNextJSResult(pm)
-				}
-				if isVite {
-					return makeViteResult(pm)
-				}
-			}
-		}
-	}
-
-	// 5. Fallback heuristics for Vite (index.html + package.json)
-	if fileSet["index.html"] && fileSet["package.json"] {
-		return makeViteResult(pm)
-	}
-
-	// 6. Otherwise: "other"
-	return FrameworkDetectionResult{
-		Framework:                "other",
-		SuggestedInstallCommand:  "",
-		SuggestedBuildCommand:    "",
-		SuggestedRunCommand:      "",
-		SuggestedOutputDirectory: "",
-	}
 }
 
 func (c *HTTPClient) doGetJSON(ctx context.Context, endpoint, token string, dst any) error {

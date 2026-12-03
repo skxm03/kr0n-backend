@@ -3,14 +3,20 @@ package mailer
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log"
 	"sync"
 	"time"
 
 	amqp "github.com/rabbitmq/amqp091-go"
 
+	"github.com/skxm03/kr0n-backend/control-plane/internal/amqpbatch"
 	"github.com/skxm03/kr0n-backend/control-plane/internal/email"
 )
+
+// ErrBrokerDisconnected is returned by BatchProcessor.Run when the RabbitMQ deliveries
+// channel closes unexpectedly without caller context cancellation.
+var ErrBrokerDisconnected = amqpbatch.ErrBrokerDisconnected
 
 // Dispatcher sends a rendered email over SMTP (or a test double).
 type Dispatcher interface {
@@ -45,7 +51,7 @@ func NewBatchProcessor(engine *Engine, dispatcher Dispatcher, cfg BatchConfig) *
 	if cfg.Workers < 1 {
 		cfg.Workers = 8
 	}
-	if cfg.MaxRetries < 1 {
+	if cfg.MaxRetries < 0 {
 		cfg.MaxRetries = 3
 	}
 	if cfg.RetryBackoff <= 0 {
@@ -61,49 +67,7 @@ func NewBatchProcessor(engine *Engine, dispatcher Dispatcher, cfg BatchConfig) *
 // Run consumes deliveries until ctx is canceled or the deliveries channel closes,
 // flushing a batch whenever BatchSize is reached or BatchTimeout elapses.
 func (bp *BatchProcessor) Run(ctx context.Context, deliveries <-chan amqp.Delivery) error {
-	batch := make([]amqp.Delivery, 0, bp.cfg.BatchSize)
-	timer := time.NewTimer(bp.cfg.BatchTimeout)
-	defer timer.Stop()
-
-	flush := func(procCtx context.Context) {
-		if len(batch) == 0 {
-			return
-		}
-		toProcess := make([]amqp.Delivery, len(batch))
-		copy(toProcess, batch)
-		batch = batch[:0]
-		bp.ProcessBatch(procCtx, toProcess)
-	}
-
-	for {
-		select {
-		case <-ctx.Done():
-			drainCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			flush(drainCtx)
-			cancel()
-			return nil
-		case d, ok := <-deliveries:
-			if !ok {
-				flush(ctx)
-				return nil
-			}
-			if len(batch) == 0 {
-				if !timer.Stop() {
-					select {
-					case <-timer.C:
-					default:
-					}
-				}
-				timer.Reset(bp.cfg.BatchTimeout)
-			}
-			batch = append(batch, d)
-			if len(batch) >= bp.cfg.BatchSize {
-				flush(ctx)
-			}
-		case <-timer.C:
-			flush(ctx)
-		}
-	}
+	return amqpbatch.Run(ctx, deliveries, bp.cfg.BatchSize, bp.cfg.BatchTimeout, bp.ProcessBatch)
 }
 
 // ProcessBatch processes a slice of RabbitMQ deliveries concurrently using a bounded worker pool
@@ -147,42 +111,26 @@ func (bp *BatchProcessor) handleDelivery(ctx context.Context, msg amqp.Delivery)
 		return
 	}
 
-	maxRetries := bp.cfg.MaxRetries
-	if maxRetries < 1 {
-		maxRetries = 3
+	attempt := 0
+	lastErr := amqpbatch.Retry(ctx, bp.cfg.MaxRetries, bp.cfg.RetryBackoff, func(rctx context.Context) error {
+		attempt++
+		err := bp.dispatcher.DispatchMIME(rctx, rendered.Recipient, rendered.Subject, rendered.TextBody, rendered.HTMLBody)
+		if err != nil {
+			log.Printf("[mailer] attempt %d failed to send email job %q to %s: %v", attempt, job.ID, rendered.Recipient, err)
+		}
+		return err
+	})
+	if lastErr == nil {
+		_ = msg.Ack(false)
+		return
 	}
-	baseBackoff := bp.cfg.RetryBackoff
-	if baseBackoff <= 0 {
-		baseBackoff = 100 * time.Millisecond
-	}
-
-	var lastErr error
-	for attempt := 0; attempt < maxRetries; attempt++ {
-		if ctx.Err() != nil {
-			// Context canceled during retry loop -> requeue for another consumer
-			_ = msg.Nack(false, true)
-			return
-		}
-
-		if attempt > 0 {
-			backoff := baseBackoff * (1 << (attempt - 1))
-			select {
-			case <-time.After(backoff):
-			case <-ctx.Done():
-				_ = msg.Nack(false, true)
-				return
-			}
-		}
-
-		lastErr = bp.dispatcher.DispatchMIME(ctx, rendered.Recipient, rendered.Subject, rendered.TextBody, rendered.HTMLBody)
-		if lastErr == nil {
-			_ = msg.Ack(false)
-			return
-		}
-		log.Printf("[mailer] attempt %d/%d failed to send email job %q to %s: %v", attempt+1, maxRetries, job.ID, rendered.Recipient, lastErr)
+	if ctx.Err() != nil || errors.Is(lastErr, context.Canceled) || errors.Is(lastErr, context.DeadlineExceeded) {
+		// Context canceled during retry loop -> requeue for another consumer
+		_ = msg.Nack(false, true)
+		return
 	}
 
 	// All retries exhausted -> route to DLQ
-	log.Printf("[mailer] exhausted %d retries sending email job %q to %s (routed to dlq): %v", maxRetries, job.ID, rendered.Recipient, lastErr)
+	log.Printf("[mailer] exhausted %d retries sending email job %q to %s (routed to dlq): %v", bp.cfg.MaxRetries, job.ID, rendered.Recipient, lastErr)
 	_ = msg.Nack(false, false)
 }

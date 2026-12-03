@@ -78,7 +78,7 @@ func toAPITokenProto(t *domain.APIToken) *authv1.APITokenInfo {
 
 // CheckPermission evaluates whether a caller holds a permission in an organization.
 func (s *Server) CheckPermission(ctx context.Context, req *authv1.CheckPermissionRequest) (*authv1.CheckPermissionResponse, error) {
-	p, err := s.parseCallerPrincipal(ctx, req.GetCaller())
+	p, err := s.ParseCallerPrincipal(ctx, req.GetCaller())
 	if err != nil {
 		return nil, err
 	}
@@ -171,7 +171,7 @@ func (s *Server) ListOrganizations(ctx context.Context, req *authv1.ListOrganiza
 
 // GetOrganization returns an organization by ID.
 func (s *Server) GetOrganization(ctx context.Context, req *authv1.GetOrganizationRequest) (*authv1.GetOrganizationResponse, error) {
-	p, err := s.parseCallerPrincipal(ctx, req.GetCaller())
+	p, err := s.ParseCallerPrincipal(ctx, req.GetCaller())
 	if err != nil {
 		return nil, err
 	}
@@ -198,7 +198,7 @@ func (s *Server) GetOrganization(ctx context.Context, req *authv1.GetOrganizatio
 
 // UpdateOrganization updates an organization's name.
 func (s *Server) UpdateOrganization(ctx context.Context, req *authv1.UpdateOrganizationRequest) (*authv1.UpdateOrganizationResponse, error) {
-	p, err := s.parseCallerPrincipal(ctx, req.GetCaller())
+	p, err := s.ParseCallerPrincipal(ctx, req.GetCaller())
 	if err != nil {
 		return nil, err
 	}
@@ -225,7 +225,7 @@ func (s *Server) UpdateOrganization(ctx context.Context, req *authv1.UpdateOrgan
 
 // DeleteOrganization deletes an organization.
 func (s *Server) DeleteOrganization(ctx context.Context, req *authv1.DeleteOrganizationRequest) (*authv1.DeleteOrganizationResponse, error) {
-	p, err := s.parseCallerPrincipal(ctx, req.GetCaller())
+	p, err := s.ParseCallerPrincipal(ctx, req.GetCaller())
 	if err != nil {
 		return nil, err
 	}
@@ -244,7 +244,7 @@ func (s *Server) DeleteOrganization(ctx context.Context, req *authv1.DeleteOrgan
 
 // ListMembers lists members of an organization.
 func (s *Server) ListMembers(ctx context.Context, req *authv1.ListMembersRequest) (*authv1.ListMembersResponse, error) {
-	p, err := s.parseCallerPrincipal(ctx, req.GetCaller())
+	p, err := s.ParseCallerPrincipal(ctx, req.GetCaller())
 	if err != nil {
 		return nil, err
 	}
@@ -274,7 +274,7 @@ func (s *Server) ListMembers(ctx context.Context, req *authv1.ListMembersRequest
 
 // AddMember adds an existing user by email to an organization.
 func (s *Server) AddMember(ctx context.Context, req *authv1.AddMemberRequest) (*authv1.AddMemberResponse, error) {
-	p, err := s.parseCallerPrincipal(ctx, req.GetCaller())
+	p, err := s.ParseCallerPrincipal(ctx, req.GetCaller())
 	if err != nil {
 		return nil, err
 	}
@@ -300,7 +300,7 @@ func (s *Server) AddMember(ctx context.Context, req *authv1.AddMemberRequest) (*
 
 // UpdateMemberRole updates a member's role in an organization.
 func (s *Server) UpdateMemberRole(ctx context.Context, req *authv1.UpdateMemberRoleRequest) (*authv1.UpdateMemberRoleResponse, error) {
-	p, err := s.parseCallerPrincipal(ctx, req.GetCaller())
+	p, err := s.ParseCallerPrincipal(ctx, req.GetCaller())
 	if err != nil {
 		return nil, err
 	}
@@ -323,7 +323,7 @@ func (s *Server) UpdateMemberRole(ctx context.Context, req *authv1.UpdateMemberR
 
 // RemoveMember removes a member from an organization.
 func (s *Server) RemoveMember(ctx context.Context, req *authv1.RemoveMemberRequest) (*authv1.RemoveMemberResponse, error) {
-	p, err := s.parseCallerPrincipal(ctx, req.GetCaller())
+	p, err := s.ParseCallerPrincipal(ctx, req.GetCaller())
 	if err != nil {
 		return nil, err
 	}
@@ -346,7 +346,7 @@ func (s *Server) RemoveMember(ctx context.Context, req *authv1.RemoveMemberReque
 
 // CreateInvite creates an organization invitation token.
 func (s *Server) CreateInvite(ctx context.Context, req *authv1.CreateInviteRequest) (*authv1.CreateInviteResponse, error) {
-	p, err := s.parseCallerPrincipal(ctx, req.GetCaller())
+	p, err := s.ParseCallerPrincipal(ctx, req.GetCaller())
 	if err != nil {
 		return nil, err
 	}
@@ -400,7 +400,7 @@ func (s *Server) AcceptInvite(ctx context.Context, req *authv1.AcceptInviteReque
 
 // RevokeInvite revokes a pending organization invitation.
 func (s *Server) RevokeInvite(ctx context.Context, req *authv1.RevokeInviteRequest) (*authv1.RevokeInviteResponse, error) {
-	p, err := s.parseCallerPrincipal(ctx, req.GetCaller())
+	p, err := s.ParseCallerPrincipal(ctx, req.GetCaller())
 	if err != nil {
 		return nil, err
 	}
@@ -423,7 +423,7 @@ func (s *Server) RevokeInvite(ctx context.Context, req *authv1.RevokeInviteReque
 
 // CreateAPIToken creates an org-scoped API token (`kr0n_pat_...`).
 func (s *Server) CreateAPIToken(ctx context.Context, req *authv1.CreateAPITokenRequest) (*authv1.CreateAPITokenResponse, error) {
-	p, err := s.parseCallerPrincipal(ctx, req.GetCaller())
+	p, err := s.ParseCallerPrincipal(ctx, req.GetCaller())
 	if err != nil {
 		return nil, err
 	}
@@ -446,7 +446,7 @@ func (s *Server) CreateAPIToken(ctx context.Context, req *authv1.CreateAPITokenR
 
 // ListAPITokens lists active API tokens for an organization.
 func (s *Server) ListAPITokens(ctx context.Context, req *authv1.ListAPITokensRequest) (*authv1.ListAPITokensResponse, error) {
-	p, err := s.parseCallerPrincipal(ctx, req.GetCaller())
+	p, err := s.ParseCallerPrincipal(ctx, req.GetCaller())
 	if err != nil {
 		return nil, err
 	}
@@ -470,7 +470,7 @@ func (s *Server) ListAPITokens(ctx context.Context, req *authv1.ListAPITokensReq
 
 // RevokeAPIToken revokes an organization API token.
 func (s *Server) RevokeAPIToken(ctx context.Context, req *authv1.RevokeAPITokenRequest) (*authv1.RevokeAPITokenResponse, error) {
-	p, err := s.parseCallerPrincipal(ctx, req.GetCaller())
+	p, err := s.ParseCallerPrincipal(ctx, req.GetCaller())
 	if err != nil {
 		return nil, err
 	}
@@ -516,7 +516,7 @@ func (s *Server) ValidateAPIToken(ctx context.Context, req *authv1.ValidateAPITo
 
 // ListAuditEvents lists append-only audit events for an organization, gated by `audit:read`.
 func (s *Server) ListAuditEvents(ctx context.Context, req *authv1.ListAuditEventsRequest) (*authv1.ListAuditEventsResponse, error) {
-	p, err := s.parseCallerPrincipal(ctx, req.GetCaller())
+	p, err := s.ParseCallerPrincipal(ctx, req.GetCaller())
 	if err != nil {
 		return nil, err
 	}
