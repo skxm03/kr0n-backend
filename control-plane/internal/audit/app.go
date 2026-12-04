@@ -7,11 +7,15 @@ import (
 	"log"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
 	amqp "github.com/rabbitmq/amqp091-go"
+	"google.golang.org/grpc"
 
 	"github.com/skxm03/kr0n-backend/control-plane/internal/audit/config"
+	"github.com/skxm03/kr0n-backend/control-plane/internal/grpcruntime"
 	pkgAudit "github.com/skxm03/kr0n-backend/control-plane/pkg/audit"
 )
 
@@ -32,10 +36,23 @@ type App struct {
 	dialer       DialFunc
 	minBackoff   time.Duration
 	maxBackoff   time.Duration
+	grpcServer   *grpc.Server
+	grpcAddr     string
+	queryPool    *pgxpool.Pool
 }
 
 // Option configures App.
 type Option func(*App)
+
+// WithQueryServer attaches an internal gRPC query server (AuditInternalService) and optional owned pool
+// that runs alongside the RabbitMQ consumer inside App.Run.
+func WithQueryServer(srv *grpc.Server, addr string, pool *pgxpool.Pool) Option {
+	return func(a *App) {
+		a.grpcServer = srv
+		a.grpcAddr = addr
+		a.queryPool = pool
+	}
+}
 
 // WithDialer overrides the AMQP dialer for unit testing.
 func WithDialer(dialer DialFunc) Option {
@@ -128,7 +145,42 @@ func (a *App) Run(ctx context.Context) error {
 		if a.sink != nil {
 			_ = a.sink.Close()
 		}
+		if a.queryPool != nil {
+			a.queryPool.Close()
+		}
 	}()
+
+	runCtx, cancelRun := context.WithCancel(ctx)
+	defer cancelRun()
+
+	var grpcWG sync.WaitGroup
+	grpcErrCh := make(chan error, 1)
+	if a.grpcServer != nil && strings.TrimSpace(a.grpcAddr) != "" {
+		grpcWG.Add(1)
+		go func() {
+			defer grpcWG.Done()
+			if err := grpcruntime.Serve(runCtx, "audit", a.grpcAddr, a.grpcServer); err != nil {
+				grpcErrCh <- err
+				cancelRun()
+			}
+		}()
+	}
+
+	consumerErr := a.runConsumer(runCtx)
+	cancelRun()
+	grpcWG.Wait()
+
+	select {
+	case gErr := <-grpcErrCh:
+		if consumerErr == nil {
+			return gErr
+		}
+	default:
+	}
+	return consumerErr
+}
+
+func (a *App) runConsumer(ctx context.Context) error {
 
 	backoff := a.minBackoff
 	for {

@@ -7,11 +7,13 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"strings"
 	"sync"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"google.golang.org/grpc"
 
+	auditv1 "github.com/skxm03/kr0n-backend/control-plane/gen/audit/v1"
 	authv1 "github.com/skxm03/kr0n-backend/control-plane/gen/auth/v1"
 	"github.com/skxm03/kr0n-backend/control-plane/internal/auth/config"
 	"github.com/skxm03/kr0n-backend/control-plane/internal/auth/handlers"
@@ -31,6 +33,7 @@ import (
 type App struct {
 	cfg          *config.Config
 	dbPool       *pgxpool.Pool
+	auditConn    *grpc.ClientConn
 	rmqSender    *email.RabbitMQSender
 	auditEmitter pkgAudit.Emitter
 	outboxWorker *outbox.Worker
@@ -68,10 +71,46 @@ func NewApp(ctx context.Context, cfg *config.Config) (*App, error) {
 		return nil, err
 	}
 
-	auditRepo := repository.NewPostgresAuditRepository(dbPool)
+	var auditConn *grpc.ClientConn
+	var auditRepo repository.AuditRepository
+	if strings.TrimSpace(cfg.AuditGRPCAddr) != "" {
+		tlsEnabled := !grpcruntime.IsDev(cfg.Env) || cfg.AuthGRPCClientCAFile != ""
+		auditCreds, credErr := grpcruntime.NewDialCredentials(grpcruntime.ClientTLSConfig{
+			Enabled:    tlsEnabled,
+			CertFile:   cfg.AuthGRPCTLSCertFile,
+			KeyFile:    cfg.AuthGRPCTLSKeyFile,
+			CAFile:     cfg.AuthGRPCClientCAFile,
+			ServerName: cfg.AuditGRPCServerName,
+		})
+		if credErr != nil {
+			if auditEmitter != nil {
+				_ = auditEmitter.Close()
+			}
+			if rmqSender != nil {
+				_ = rmqSender.Close()
+			}
+			dbPool.Close()
+			return nil, fmt.Errorf("build auth audit dial creds: %w", credErr)
+		}
+		auditConn, err = grpc.NewClient(cfg.AuditGRPCAddr, grpc.WithTransportCredentials(auditCreds))
+		if err != nil {
+			if auditEmitter != nil {
+				_ = auditEmitter.Close()
+			}
+			if rmqSender != nil {
+				_ = rmqSender.Close()
+			}
+			dbPool.Close()
+			return nil, fmt.Errorf("dial audit service (%s): %w", cfg.AuditGRPCAddr, err)
+		}
+		auditRepo = repository.NewGRPCAuditRepository(auditv1.NewAuditInternalServiceClient(auditConn))
+	}
 	auditService := service.NewAuditService(auditRepo, service.WithAuditEmitter(auditEmitter))
 
 	cleanup := func() {
+		if auditConn != nil {
+			_ = auditConn.Close()
+		}
 		if auditEmitter != nil {
 			_ = auditEmitter.Close()
 		}
@@ -181,6 +220,7 @@ func NewApp(ctx context.Context, cfg *config.Config) (*App, error) {
 	return &App{
 		cfg:          cfg,
 		dbPool:       dbPool,
+		auditConn:    auditConn,
 		rmqSender:    rmqSender,
 		auditEmitter: auditEmitter,
 		outboxWorker: outboxWorker,
@@ -191,6 +231,9 @@ func NewApp(ctx context.Context, cfg *config.Config) (*App, error) {
 // Run starts the gRPC server and outbox background worker, and blocks until ctx is canceled or the server fails.
 func (a *App) Run(ctx context.Context) error {
 	defer a.dbPool.Close()
+	if a.auditConn != nil {
+		defer func() { _ = a.auditConn.Close() }()
+	}
 	if a.rmqSender != nil {
 		defer func() { _ = a.rmqSender.Close() }()
 	}

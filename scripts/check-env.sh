@@ -92,21 +92,67 @@ check_var() {
 }
 
 check_var "KR0N_ENV" "dev or production"
-check_var "DATABASE_URL" "PostgreSQL connection string (e.g. port 5433 for dev)"
+check_var "POSTGRES_ADMIN_URL" "Admin PostgreSQL URL for cmd/migrate bootstrap & DDL (e.g. port 5433)"
+check_var "AUTH_DATABASE_URL" "Isolated PostgreSQL URL for auth service (kr0n_auth)"
+check_var "AUDIT_DATABASE_URL" "Isolated PostgreSQL URL for audit service (kr0n_audit)"
+check_var "GITHUB_DATABASE_URL" "Isolated PostgreSQL URL for github service (kr0n_github)"
+check_var "SERVICEMANAGER_DATABASE_URL" "Isolated PostgreSQL URL for servicemanager service (kr0n_servicemanager)"
+check_var "SECRETS_DATABASE_URL" "Isolated PostgreSQL URL for secrets service (kr0n_secrets)"
 check_var "REDIS_ADDR" "Redis address (e.g. localhost:6379)"
 check_var "RABBITMQ_URL" "RabbitMQ AMQP URL (e.g. amqp://guest:guest@localhost:5672/)"
 check_var "SMTP_ADDR" "SMTP server address (e.g. localhost:1025)"
 check_var "AUTH_GRPC_ADDR" "Auth gRPC address (e.g. 127.0.0.1:50051)"
+check_var "AUDIT_GRPC_ADDR" "Audit internal gRPC address (e.g. 127.0.0.1:50055)"
 check_var "GATEWAY_HTTP_ADDR" "Gateway HTTP address (e.g. :8080)"
 check_var "GITHUB_GRPC_ADDR" "GitHub gRPC address (e.g. 127.0.0.1:50052)"
 check_var "SERVICEMANAGER_GRPC_ADDR" "Service Manager gRPC address (e.g. 127.0.0.1:50053)"
 check_var "SECRETS_GRPC_ADDR" "Secrets & Vault gRPC address (e.g. 127.0.0.1:50054)"
 
-# Check DB Port specifically for 5433 in dev
-if [[ "${DATABASE_URL:-}" =~ :5433/ ]]; then
-  pass "DATABASE_URL is correctly targeting port 5433 (host mapped dev container)"
-elif [[ "${DATABASE_URL:-}" =~ :5432/ ]]; then
-  warn "DATABASE_URL targets port 5432. If using Docker Compose dev containers, port 5433 is recommended to prevent host conflicts."
+if [ -n "${DATABASE_URL:-}" ]; then
+  warn "Deprecated shared DATABASE_URL is still set; microservices now use dedicated *_DATABASE_URL variables exclusively."
+fi
+
+# Verify per-service DB & role isolation (no shared DBs, no shared roles, no admin role reuse)
+extract_pg_user() {
+  echo "$1" | sed -E 's|^postgres(ql)?://([^:@/]+).*|\2|'
+}
+extract_pg_db() {
+  echo "$1" | sed -E 's|^postgres(ql)?://[^/]+/([^?]+).*|\2|'
+}
+
+ADMIN_PG_USER=""
+if [ -n "${POSTGRES_ADMIN_URL:-}" ]; then
+  ADMIN_PG_USER="$(extract_pg_user "${POSTGRES_ADMIN_URL}")"
+  if [[ "${POSTGRES_ADMIN_URL}" =~ :5433/ ]]; then
+    pass "POSTGRES_ADMIN_URL targets port 5433 (host mapped dev container)"
+  elif [[ "${POSTGRES_ADMIN_URL}" =~ :5432/ ]]; then
+    warn "POSTGRES_ADMIN_URL targets port 5432. If using Docker Compose dev containers, port 5433 is recommended."
+  fi
+fi
+
+SEEN_DBS=""
+SEEN_ROLES=""
+for db_var in AUTH_DATABASE_URL AUDIT_DATABASE_URL GITHUB_DATABASE_URL SERVICEMANAGER_DATABASE_URL SECRETS_DATABASE_URL; do
+  db_url="${!db_var:-}"
+  [ -z "${db_url}" ] && continue
+  svc_user="$(extract_pg_user "${db_url}")"
+  svc_db="$(extract_pg_db "${db_url}")"
+  if [ -n "${ADMIN_PG_USER}" ] && [ "${svc_user}" = "${ADMIN_PG_USER}" ]; then
+    fail "${db_var} reuses admin role '${ADMIN_PG_USER}' — each microservice must use its own least-privilege role"
+  fi
+  if [[ " ${SEEN_DBS} " == *" ${svc_db} "* ]]; then
+    fail "${db_var} shares database '${svc_db}' with another microservice — each service must have its own isolated database"
+  else
+    SEEN_DBS="${SEEN_DBS} ${svc_db}"
+  fi
+  if [[ " ${SEEN_ROLES} " == *" ${svc_user} "* ]]; then
+    fail "${db_var} shares Postgres role '${svc_user}' with another microservice — each service must have its own credentials"
+  else
+    SEEN_ROLES="${SEEN_ROLES} ${svc_user}"
+  fi
+done
+if [ -n "${SEEN_DBS}" ]; then
+  pass "All configured microservice database URLs use isolated databases and distinct non-admin roles"
 fi
 
 # ------------------------------------------------------------------------------

@@ -6,15 +6,15 @@ services:
     container_name: kr0n-dev-postgres
     restart: unless-stopped
     environment:
-      POSTGRES_USER: ${AUTH_POSTGRES_USER:-kr0n}
-      POSTGRES_PASSWORD: ${AUTH_POSTGRES_PASSWORD:-kr0n_dev_password}
-      POSTGRES_DB: ${AUTH_POSTGRES_DB:-kr0n}
+      POSTGRES_USER: ${POSTGRES_ADMIN_USER:-kr0n_admin}
+      POSTGRES_PASSWORD: ${POSTGRES_ADMIN_PASSWORD:-kr0n_admin_dev_password}
+      POSTGRES_DB: postgres
     ports:
       - "5433:5432"
     volumes:
       - kr0n_dev_postgres_data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER:-kr0n} -d $${POSTGRES_DB:-kr0n}"]
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER:-kr0n_admin} -d postgres"]
       interval: 2s
       timeout: 3s
       retries: 20

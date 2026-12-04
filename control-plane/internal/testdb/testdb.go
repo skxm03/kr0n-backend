@@ -38,6 +38,7 @@ import (
 	tcpostgres "github.com/testcontainers/testcontainers-go/modules/postgres"
 	tcredis "github.com/testcontainers/testcontainers-go/modules/redis"
 
+	auditmigrations "github.com/skxm03/kr0n-backend/control-plane/internal/audit/migrations"
 	authmigrations "github.com/skxm03/kr0n-backend/control-plane/internal/auth/migrations"
 	"github.com/skxm03/kr0n-backend/control-plane/internal/database"
 	githubmigrations "github.com/skxm03/kr0n-backend/control-plane/internal/github/migrations"
@@ -100,7 +101,33 @@ func Validate(rawURL, devURL string, allowNonLocal bool) error {
 	return nil
 }
 
-// startSharedPostgresContainer provisions a single reusable PostgreSQL 18 Testcontainer for the
+var protectedDBEnvVars = []string{
+	"DATABASE_URL",
+	"POSTGRES_ADMIN_URL",
+	"AUTH_DATABASE_URL",
+	"AUDIT_DATABASE_URL",
+	"GITHUB_DATABASE_URL",
+	"SERVICEMANAGER_DATABASE_URL",
+	"SECRETS_DATABASE_URL",
+}
+
+func validateAgainstEnv(rawURL string, allowNonLocal bool) error {
+	if err := Validate(rawURL, "", allowNonLocal); err != nil {
+		return err
+	}
+	u, _ := parse(rawURL)
+	name := dbName(u)
+	for _, envName := range protectedDBEnvVars {
+		devURL := strings.TrimSpace(os.Getenv(envName))
+		if devURL == "" {
+			continue
+		}
+		if d, err := parse(devURL); err == nil && sameDatabase(u, d) {
+			return fmt.Errorf("refusing database %q: it is the same database as %s", name, envName)
+		}
+	}
+	return nil
+}
 // current test binary process (automatically reaped by Testcontainers Ryuk on process exit).
 func startSharedPostgresContainer() (string, error) {
 	pgOnce.Do(func() {
@@ -181,7 +208,7 @@ func NewContainer(t testing.TB) string {
 		skipOrFail(t, fmt.Sprintf("cannot start PostgreSQL Testcontainer: %v", err))
 		return ""
 	}
-	if err := Validate(connStr, os.Getenv("DATABASE_URL"), true); err != nil {
+	if err := validateAgainstEnv(connStr, true); err != nil {
 		t.Fatalf("unsafe Testcontainer URL: %v", err)
 	}
 	return connStr
@@ -190,12 +217,12 @@ func NewContainer(t testing.TB) string {
 // URL returns a validated PostgreSQL test database URL.
 //   - If TEST_DATABASE_URL is explicitly set, it is validated against Validate() before returning.
 //   - Otherwise, an ephemeral PostgreSQL 18 Testcontainer is started automatically (unless
-//     KR0N_DISABLE_TESTCONTAINERS=1). DATABASE_URL is never used as a fallback.
+//     KR0N_DISABLE_TESTCONTAINERS=1). No application *_DATABASE_URL or POSTGRES_ADMIN_URL is ever used as a fallback.
 func URL(t testing.TB) string {
 	t.Helper()
 	raw := strings.TrimSpace(os.Getenv(EnvURL))
 	if raw != "" {
-		if err := Validate(raw, os.Getenv("DATABASE_URL"), os.Getenv(EnvAllowNonLocal) == "1"); err != nil {
+		if err := validateAgainstEnv(raw, os.Getenv(EnvAllowNonLocal) == "1"); err != nil {
 			t.Fatalf("unsafe %s: %v", EnvURL, err)
 		}
 		return raw
@@ -211,7 +238,7 @@ func URL(t testing.TB) string {
 		skipOrFail(t, fmt.Sprintf("cannot provision PostgreSQL Testcontainer (and %s is not set): %v", EnvURL, err))
 		return ""
 	}
-	if err := Validate(connStr, os.Getenv("DATABASE_URL"), true); err != nil {
+	if err := validateAgainstEnv(connStr, true); err != nil {
 		t.Fatalf("unsafe Testcontainer URL: %v", err)
 	}
 	return connStr
@@ -238,6 +265,42 @@ func Pool(t testing.TB) *pgxpool.Pool {
 	pool, err := database.NewPostgresPool(ctx, raw)
 	if err != nil {
 		t.Fatalf("connect to test database: %v", err)
+	}
+	t.Cleanup(pool.Close)
+	return pool
+}
+
+// PoolFor provisions a dedicated, isolated ephemeral database migrated with ONLY the given
+// microservice's embedded schema ("auth", "audit", "github", "servicemanager", or "secrets")
+// using the standard schema_migrations table, and drops it on test cleanup.
+func PoolFor(t testing.TB, service string) *pgxpool.Pool {
+	t.Helper()
+	var migFS fs.FS
+	switch service {
+	case "auth":
+		migFS = authmigrations.FS
+	case "audit":
+		migFS = auditmigrations.FS
+	case "github":
+		migFS = githubmigrations.FS
+	case "servicemanager":
+		migFS = smmigrations.FS
+	case "secrets":
+		migFS = secretsmigrations.FS
+	default:
+		t.Fatalf("testdb.PoolFor: unknown service %q", service)
+	}
+
+	dbURL := NewOwnedDatabase(t)
+	if err := EnsureLatestForService(dbURL, service, migFS, ""); err != nil {
+		t.Fatalf("migrate isolated test database for %s: %v", service, err)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	pool, err := database.NewPostgresPool(ctx, dbURL)
+	if err != nil {
+		t.Fatalf("connect to isolated test database for %s: %v", service, err)
 	}
 	t.Cleanup(pool.Close)
 	return pool
@@ -314,7 +377,7 @@ func requireReachable(t testing.TB, raw string) {
 	_ = conn.Close(ctx)
 }
 
-// EnsureLatest migrates dbURL to the latest embedded version for all services (auth, servicemanager, secrets)
+// EnsureLatest migrates dbURL to the latest embedded version for all services
 // and verifies the result. It refuses dirty databases and databases whose version is newer than this code.
 func EnsureLatest(dbURL string) error {
 	targets := []struct {
@@ -323,50 +386,53 @@ func EnsureLatest(dbURL string) error {
 		table string
 	}{
 		{"auth", authmigrations.FS, "schema_migrations_auth"},
+		{"audit", auditmigrations.FS, "schema_migrations_audit"},
 		{"servicemanager", smmigrations.FS, "schema_migrations_servicemanager"},
 		{"secrets", secretsmigrations.FS, "schema_migrations_secrets"},
 		{"github", githubmigrations.FS, "schema_migrations_github"},
 	}
 
 	for _, t := range targets {
-		latest, err := database.LatestMigrationVersion(t.fs)
-		if err != nil {
-			return fmt.Errorf("%s latest migration: %w", t.name, err)
+		if err := EnsureLatestForService(dbURL, t.name, t.fs, t.table); err != nil {
+			return err
 		}
-		m, closeFn, err := database.NewMigratorWithTable(dbURL, t.fs, t.table)
-		if err != nil {
-			return fmt.Errorf("%s migrator: %w", t.name, err)
-		}
+	}
+	return nil
+}
 
-		version, dirty, err := m.Version()
-		switch {
-		case errors.Is(err, migrate.ErrNilVersion):
-			// fresh database
-		case err != nil:
-			closeFn()
-			return fmt.Errorf("%s read migration version: %w", t.name, err)
-		case dirty:
-			closeFn()
-			return fmt.Errorf("test database is at dirty %s migration version %d; drop and recreate it", t.name, version)
-		case version > latest:
-			closeFn()
-			return fmt.Errorf("test database is at %s version %d, newer than the latest embedded migration %d; recreate it", t.name, version, latest)
-		}
+// EnsureLatestForService migrates dbURL to the latest embedded version for a single service.
+func EnsureLatestForService(dbURL, name string, migFS fs.FS, table string) error {
+	latest, err := database.LatestMigrationVersion(migFS)
+	if err != nil {
+		return fmt.Errorf("%s latest migration: %w", name, err)
+	}
+	m, closeFn, err := database.NewMigratorWithTable(dbURL, migFS, table)
+	if err != nil {
+		return fmt.Errorf("%s migrator: %w", name, err)
+	}
+	defer closeFn()
 
-		if err := m.Up(); err != nil && !errors.Is(err, migrate.ErrNoChange) {
-			closeFn()
-			return fmt.Errorf("apply %s migrations: %w", t.name, err)
-		}
-		got, dirty, err := m.Version()
-		if err != nil {
-			closeFn()
-			return fmt.Errorf("verify %s migration version: %w", t.name, err)
-		}
-		if dirty || got != latest {
-			closeFn()
-			return fmt.Errorf("after %s migration the version is %d (dirty=%t), want %d", t.name, got, dirty, latest)
-		}
-		closeFn()
+	version, dirty, err := m.Version()
+	switch {
+	case errors.Is(err, migrate.ErrNilVersion):
+		// fresh database
+	case err != nil:
+		return fmt.Errorf("%s read migration version: %w", name, err)
+	case dirty:
+		return fmt.Errorf("test database is at dirty %s migration version %d; drop and recreate it", name, version)
+	case version > latest:
+		return fmt.Errorf("test database is at %s version %d, newer than the latest embedded migration %d; recreate it", name, version, latest)
+	}
+
+	if err := m.Up(); err != nil && !errors.Is(err, migrate.ErrNoChange) {
+		return fmt.Errorf("apply %s migrations: %w", name, err)
+	}
+	got, dirty, err := m.Version()
+	if err != nil {
+		return fmt.Errorf("verify %s migration version: %w", name, err)
+	}
+	if dirty || got != latest {
+		return fmt.Errorf("after %s migration the version is %d (dirty=%t), want %d", name, got, dirty, latest)
 	}
 	return nil
 }
@@ -412,7 +478,7 @@ func NewOwnedDatabase(t testing.TB) string {
 	u.Path = "/" + name
 	owned := u.String()
 	// Defence in depth: the generated name must itself pass validation.
-	if err := Validate(owned, os.Getenv("DATABASE_URL"), os.Getenv(EnvAllowNonLocal) == "1"); err != nil {
+	if err := validateAgainstEnv(owned, os.Getenv(EnvAllowNonLocal) == "1"); err != nil {
 		t.Fatalf("owned database failed validation: %v", err)
 	}
 	return owned

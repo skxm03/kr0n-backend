@@ -1,0 +1,39 @@
+syntax = "proto3";
+
+package audit.v1;
+
+import "google/protobuf/timestamp.proto";
+
+option go_package = "github.com/skxm03/kr0n-backend/control-plane/gen/audit/v1;auditv1";
+
+// AuditInternalService provides internal-only mTLS query access to the Audit microservice's
+// isolated kr0n_audit database so other control-plane services never query audit_events directly.
+service AuditInternalService {
+  // ListAuditEvents returns append-only audit events for an organization ordered newest-first.
+  rpc ListAuditEvents(ListAuditEventsRequest) returns (ListAuditEventsResponse);
+}
+
+message ListAuditEventsRequest {
+  string org_id = 1;
+  string action = 2;
+  int32 limit = 3;
+  int32 offset = 4;
+}
+
+message AuditEventRecord {
+  string id = 1;
+  string org_id = 2;
+  string actor_user_id = 3;
+  string actor_type = 4;
+  string action = 5;
+  string resource_type = 6;
+  string resource_id = 7;
+  string ip_address = 8;
+  string user_agent = 9;
+  string metadata_json = 10;
+  google.protobuf.Timestamp created_at = 11;
+}
+
+message ListAuditEventsResponse {
+  repeated AuditEventRecord events = 1;
+}

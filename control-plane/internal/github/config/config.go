@@ -11,7 +11,7 @@ import (
 // Config encapsulates configuration for the GitHub microservice.
 type Config struct {
 	Env                string        `env:"KR0N_ENV" envDefault:"dev"`
-	DatabaseURL        string        `env:"DATABASE_URL"`
+	DatabaseURL        string        `env:"GITHUB_DATABASE_URL"`
 	GRPCAddr           string        `env:"GITHUB_GRPC_ADDR" envDefault:"127.0.0.1:50052"`
 	GRPCPort           string        `env:"GITHUB_GRPC_PORT" envDefault:"50052"`
 	AuthGRPCAddr       string        `env:"AUTH_GRPC_ADDR" envDefault:"127.0.0.1:50051"`

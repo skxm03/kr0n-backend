@@ -1,30 +1,35 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"io/fs"
 	"log"
 	"os"
+	"strings"
+	"time"
 
-	authconfig "github.com/skxm03/kr0n-backend/control-plane/internal/auth/config"
+	"github.com/joho/godotenv"
+
+	auditmigrations "github.com/skxm03/kr0n-backend/control-plane/internal/audit/migrations"
 	authmigrations "github.com/skxm03/kr0n-backend/control-plane/internal/auth/migrations"
 	"github.com/skxm03/kr0n-backend/control-plane/internal/database"
-	githubconfig "github.com/skxm03/kr0n-backend/control-plane/internal/github/config"
 	githubmigrations "github.com/skxm03/kr0n-backend/control-plane/internal/github/migrations"
-	secretsconfig "github.com/skxm03/kr0n-backend/control-plane/internal/secrets/config"
 	secretsmigrations "github.com/skxm03/kr0n-backend/control-plane/internal/secrets/migrations"
-	smconfig "github.com/skxm03/kr0n-backend/control-plane/internal/servicemanager/config"
 	smmigrations "github.com/skxm03/kr0n-backend/control-plane/internal/servicemanager/migrations"
 )
 
 type migrationTarget struct {
-	Name            string
-	DatabaseURL     string
-	FS              fs.FS
-	MigrationsTable string
+	Name          string
+	EnvVar        string
+	ServiceURL    string
+	PrivilegeMode string
+	FS            fs.FS
 }
 
 func main() {
+	_ = godotenv.Load()
+
 	if len(os.Args) < 2 {
 		printUsage()
 		os.Exit(1)
@@ -34,10 +39,10 @@ func main() {
 	args := os.Args[1:]
 
 	switch args[0] {
-	case "auth", "servicemanager", "secrets", "github", "all":
+	case "auth", "audit", "servicemanager", "secrets", "github", "all":
 		service = args[0]
 		args = args[1:]
-	case "up", "down", "version", "force":
+	case "bootstrap", "up", "down", "version", "force":
 		// Default to "all" when service name is omitted.
 	default:
 		printUsage()
@@ -49,138 +54,134 @@ func main() {
 		os.Exit(1)
 	}
 
+	adminURL := strings.TrimSpace(os.Getenv("POSTGRES_ADMIN_URL"))
+	if adminURL == "" {
+		log.Fatal("POSTGRES_ADMIN_URL is required (e.g. postgres://kr0n_admin:...@localhost:5433/postgres?sslmode=disable)")
+	}
+
 	targets, err := resolveTargets(service)
 	if err != nil {
 		log.Fatalf("resolve migration targets: %v", err)
 	}
 
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+
+	cmd := args[0]
 	for _, t := range targets {
-		log.Printf("==> Executing %s migrations on %s (table: %s)", args[0], t.Name, t.MigrationsTable)
-		if err := database.RunMigrationCLIWithTable(t.DatabaseURL, t.FS, t.MigrationsTable, args); err != nil {
-			log.Fatalf("failed migration for %s: %v", t.Name, err)
+		spec := database.ServiceDBSpec{
+			Name:          t.Name,
+			ServiceURL:    t.ServiceURL,
+			PrivilegeMode: t.PrivilegeMode,
+		}
+
+		if cmd == "bootstrap" || cmd == "up" {
+			log.Printf("==> Ensuring isolated DB & role for %s (mode: %s)", t.Name, t.PrivilegeMode)
+			adminTargetURL, parsed, err := database.EnsureServiceDBAndRole(ctx, adminURL, spec)
+			if err != nil {
+				log.Fatalf("bootstrap database for %s: %v", t.Name, err)
+			}
+			if cmd == "bootstrap" {
+				log.Printf("    ready: db=%s role=%s", parsed.DBName, parsed.Role)
+				continue
+			}
+
+			log.Printf("==> Running %s migrations on db=%s (table: schema_migrations)", t.Name, parsed.DBName)
+			if err := database.RunMigrationCLI(adminTargetURL, t.FS, args); err != nil {
+				log.Fatalf("failed migration for %s: %v", t.Name, err)
+			}
+
+			// Extract admin role name from POSTGRES_ADMIN_URL and re-apply grants to cover newly created tables.
+			adminParsed, err := database.ParseServiceDBURL(adminURL)
+			if err != nil {
+				log.Fatalf("parse admin URL for post-migration grants: %v", err)
+			}
+			if err := database.GrantPostMigrationPrivileges(ctx, adminTargetURL, adminParsed.Role, parsed.Role, t.PrivilegeMode); err != nil {
+				log.Fatalf("grant post-migration privileges for %s: %v", t.Name, err)
+			}
+			continue
+		}
+
+		parsed, err := database.ParseServiceDBURL(t.ServiceURL)
+		if err != nil {
+			log.Fatalf("parse %s: %v", t.EnvVar, err)
+		}
+		adminTargetURL, err := database.AdminURLForDB(adminURL, parsed.DBName)
+		if err != nil {
+			log.Fatalf("build admin target URL for %s: %v", t.Name, err)
+		}
+		log.Printf("==> Executing %s on %s (db: %s)", cmd, t.Name, parsed.DBName)
+		if err := database.RunMigrationCLI(adminTargetURL, t.FS, args); err != nil {
+			log.Fatalf("failed migration command %s for %s: %v", cmd, t.Name, err)
 		}
 	}
 }
 
 func resolveTargets(service string) ([]migrationTarget, error) {
-	switch service {
-	case "auth":
-		cfg, err := authconfig.LoadConfig()
-		if err != nil {
-			return nil, fmt.Errorf("load auth config: %w", err)
-		}
-		return []migrationTarget{
-			{
-				Name:            "auth",
-				DatabaseURL:     cfg.DatabaseURL,
-				FS:              authmigrations.FS,
-				MigrationsTable: "schema_migrations_auth",
-			},
-		}, nil
+	allSpecs := []migrationTarget{
+		{
+			Name:          "auth",
+			EnvVar:        "AUTH_DATABASE_URL",
+			PrivilegeMode: database.PrivilegeModeDML,
+			FS:            authmigrations.FS,
+		},
+		{
+			Name:          "audit",
+			EnvVar:        "AUDIT_DATABASE_URL",
+			PrivilegeMode: database.PrivilegeModeAppendOnly,
+			FS:            auditmigrations.FS,
+		},
+		{
+			Name:          "github",
+			EnvVar:        "GITHUB_DATABASE_URL",
+			PrivilegeMode: database.PrivilegeModeDML,
+			FS:            githubmigrations.FS,
+		},
+		{
+			Name:          "servicemanager",
+			EnvVar:        "SERVICEMANAGER_DATABASE_URL",
+			PrivilegeMode: database.PrivilegeModeDML,
+			FS:            smmigrations.FS,
+		},
+		{
+			Name:          "secrets",
+			EnvVar:        "SECRETS_DATABASE_URL",
+			PrivilegeMode: database.PrivilegeModeDML,
+			FS:            secretsmigrations.FS,
+		},
+	}
 
-	case "servicemanager":
-		cfg, err := smconfig.LoadConfig()
-		if err != nil {
-			return nil, fmt.Errorf("load servicemanager config: %w", err)
+	var selected []migrationTarget
+	for _, spec := range allSpecs {
+		if service != "all" && spec.Name != service {
+			continue
 		}
-		return []migrationTarget{
-			{
-				Name:            "servicemanager",
-				DatabaseURL:     cfg.DatabaseURL,
-				FS:              smmigrations.FS,
-				MigrationsTable: "schema_migrations_servicemanager",
-			},
-		}, nil
-
-	case "secrets":
-		cfg, err := secretsconfig.LoadConfig()
-		if err != nil {
-			return nil, fmt.Errorf("load secrets config: %w", err)
+		spec.ServiceURL = strings.TrimSpace(os.Getenv(spec.EnvVar))
+		if spec.ServiceURL == "" {
+			return nil, fmt.Errorf("%s is required for %s migrations", spec.EnvVar, spec.Name)
 		}
-		return []migrationTarget{
-			{
-				Name:            "secrets",
-				DatabaseURL:     cfg.DatabaseURL,
-				FS:              secretsmigrations.FS,
-				MigrationsTable: "schema_migrations_secrets",
-			},
-		}, nil
-
-	case "github":
-		cfg, err := githubconfig.Load()
-		if err != nil {
-			return nil, fmt.Errorf("load github config: %w", err)
-		}
-		return []migrationTarget{
-			{
-				Name:            "github",
-				DatabaseURL:     cfg.DatabaseURL,
-				FS:              githubmigrations.FS,
-				MigrationsTable: "schema_migrations_github",
-			},
-		}, nil
-
-	case "all":
-		authCfg, err := authconfig.LoadConfig()
-		if err != nil {
-			return nil, fmt.Errorf("load auth config: %w", err)
-		}
-		smCfg, err := smconfig.LoadConfig()
-		if err != nil {
-			return nil, fmt.Errorf("load servicemanager config: %w", err)
-		}
-		secCfg, err := secretsconfig.LoadConfig()
-		if err != nil {
-			return nil, fmt.Errorf("load secrets config: %w", err)
-		}
-		ghCfg, err := githubconfig.Load()
-		if err != nil {
-			return nil, fmt.Errorf("load github config: %w", err)
-		}
-
-		return []migrationTarget{
-			{
-				Name:            "auth",
-				DatabaseURL:     authCfg.DatabaseURL,
-				FS:              authmigrations.FS,
-				MigrationsTable: "schema_migrations_auth",
-			},
-			{
-				Name:            "servicemanager",
-				DatabaseURL:     smCfg.DatabaseURL,
-				FS:              smmigrations.FS,
-				MigrationsTable: "schema_migrations_servicemanager",
-			},
-			{
-				Name:            "secrets",
-				DatabaseURL:     secCfg.DatabaseURL,
-				FS:              secretsmigrations.FS,
-				MigrationsTable: "schema_migrations_secrets",
-			},
-			{
-				Name:            "github",
-				DatabaseURL:     ghCfg.DatabaseURL,
-				FS:              githubmigrations.FS,
-				MigrationsTable: "schema_migrations_github",
-			},
-		}, nil
-
-	default:
+		selected = append(selected, spec)
+	}
+	if len(selected) == 0 {
 		return nil, fmt.Errorf("unknown service %q", service)
 	}
+	return selected, nil
 }
 
 func printUsage() {
 	fmt.Println(`Usage: migrate [service] <command> [arguments]
 
 Services:
-  all            Run migrations for all microservices in order (default if omitted)
-  auth           Run migrations for the auth service
-  servicemanager Run migrations for the service manager
-  secrets        Run migrations for the secrets service
+  all            Provision & migrate all 5 isolated microservice DBs (default if omitted)
+  auth           kr0n_auth database
+  audit          kr0n_audit database (append-only role)
+  github         kr0n_github database
+  servicemanager kr0n_servicemanager database
+  secrets        kr0n_secrets database
 
 Commands:
-  up             Apply all pending migrations
+  bootstrap      Create missing databases, least-privilege roles, and grants (no DDL migrations)
+  up             Bootstrap DBs/roles, apply all pending migrations as admin, and grant DML privileges
   down           Revert the most recent migration step
   version        Print current migration version and dirty status
   force <ver>    Set migration version cleanly and clear dirty state`)

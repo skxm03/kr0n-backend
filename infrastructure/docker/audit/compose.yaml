@@ -34,7 +34,8 @@ services:
     restart: unless-stopped
     environment:
       KR0N_ENV: ${KR0N_ENV:-dev}
-      DATABASE_URL: ${AUTH_DATABASE_URL:-postgres://${AUTH_POSTGRES_USER:-kr0n}:${AUTH_POSTGRES_PASSWORD:-kr0n_dev_password}@auth-postgres:5432/${AUTH_POSTGRES_DB:-kr0n}?sslmode=disable}
+      AUDIT_DATABASE_URL: ${AUDIT_DATABASE_URL:-postgres://kr0n_audit:kr0n_audit_dev_password@auth-postgres:5432/kr0n_audit?sslmode=disable}
+      AUDIT_GRPC_ADDR: ${AUDIT_LISTEN_ADDR:-:50055}
       AUDIT_RABBITMQ_URL: ${AUDIT_RABBITMQ_URL:-amqp://${AUDIT_RABBITMQ_USER:-guest}:${AUDIT_RABBITMQ_PASSWORD:-guest}@audit-rabbitmq:5672/}
       AUDIT_EXCHANGE_NAME: ${AUDIT_EXCHANGE_NAME:-audit.events}
       AUDIT_QUEUE_NAME: ${AUDIT_QUEUE_NAME:-audit.events.worker}
@@ -47,8 +48,11 @@ services:
       audit-rabbitmq:
         condition: service_healthy
     networks:
-      - audit_private
-      - auth_private
+      audit_private:
+      auth_private:
+      control_plane:
+        aliases:
+          - audit
     read_only: true
     security_opt:
       - no-new-privileges:true

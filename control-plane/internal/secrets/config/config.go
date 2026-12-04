@@ -12,7 +12,7 @@ import (
 // Config holds configuration for the dedicated Secrets & Vault microservice.
 type Config struct {
 	Env                          string   `env:"KR0N_ENV" envDefault:"dev"`
-	DatabaseURL                  string   `env:"DATABASE_URL"`
+	DatabaseURL                  string   `env:"SECRETS_DATABASE_URL"`
 	GRPCAddr                     string   `env:"SECRETS_GRPC_ADDR" envDefault:"127.0.0.1:50054"`
 	AuthGRPCAddr                 string   `env:"AUTH_GRPC_ADDR" envDefault:"127.0.0.1:50051"`
 	AuthGRPCServerName           string   `env:"AUTH_GRPC_SERVER_NAME" envDefault:"auth.internal"`

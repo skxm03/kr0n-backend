@@ -12,7 +12,7 @@ DAYS_VALID=365
 CA_DAYS_VALID=3650
 
 echo "==> Generating kr0n mTLS certificates in: ${OUT_DIR}"
-mkdir -p "${OUT_DIR}/ca" "${OUT_DIR}/auth" "${OUT_DIR}/gateway" "${OUT_DIR}/github"
+mkdir -p "${OUT_DIR}/ca" "${OUT_DIR}/auth" "${OUT_DIR}/gateway" "${OUT_DIR}/github" "${OUT_DIR}/audit"
 
 # ------------------------------------------------------------------------------
 # 1. Root Certificate Authority (CA)
@@ -176,16 +176,63 @@ openssl x509 -req -days "${DAYS_VALID}" \
   -extfile "${OUT_DIR}/github/server.cnf" \
   -extensions v3_req
 
+# ------------------------------------------------------------------------------
+# 5. Audit Microservice Certificate (Server & Client Auth)
+# ------------------------------------------------------------------------------
+echo "--> [5/5] Generating Audit Microservice certificate..."
+openssl ecparam -name prime256v1 -genkey -noout -out "${OUT_DIR}/audit/server.key"
+
+cat <<EOF > "${OUT_DIR}/audit/server.cnf"
+[req]
+distinguished_name = req_distinguished_name
+prompt = no
+req_extensions = v3_req
+
+[req_distinguished_name]
+CN = kr0n-audit
+O  = kr0n
+OU = Audit
+
+[v3_req]
+basicConstraints = CA:FALSE
+keyUsage = critical, digitalSignature, keyEncipherment
+extendedKeyUsage = serverAuth, clientAuth
+subjectAltName = @alt_names
+
+[alt_names]
+DNS.1 = audit.internal
+DNS.2 = kr0n-audit
+DNS.3 = audit
+DNS.4 = localhost
+IP.1  = 127.0.0.1
+IP.2  = 0.0.0.0
+EOF
+
+openssl req -new \
+  -key "${OUT_DIR}/audit/server.key" \
+  -out "${OUT_DIR}/audit/server.csr" \
+  -config "${OUT_DIR}/audit/server.cnf"
+
+openssl x509 -req -days "${DAYS_VALID}" \
+  -in "${OUT_DIR}/audit/server.csr" \
+  -CA "${OUT_DIR}/ca/ca.crt" \
+  -CAkey "${OUT_DIR}/ca/ca.key" \
+  -CAcreateserial \
+  -out "${OUT_DIR}/audit/server.crt" \
+  -extfile "${OUT_DIR}/audit/server.cnf" \
+  -extensions v3_req
+
 # Cleanup CSRs and configs
 rm -f "${OUT_DIR}/ca/ca.cnf" \
       "${OUT_DIR}/auth/server.cnf" "${OUT_DIR}/auth/server.csr" \
       "${OUT_DIR}/gateway/client.cnf" "${OUT_DIR}/gateway/client.csr" \
       "${OUT_DIR}/github/server.cnf" "${OUT_DIR}/github/server.csr" \
+      "${OUT_DIR}/audit/server.cnf" "${OUT_DIR}/audit/server.csr" \
       "${OUT_DIR}/ca/ca.srl"
 
 # Set strict permissions
-chmod 600 "${OUT_DIR}/ca/ca.key" "${OUT_DIR}/auth/server.key" "${OUT_DIR}/gateway/client.key" "${OUT_DIR}/github/server.key"
-chmod 644 "${OUT_DIR}/ca/ca.crt" "${OUT_DIR}/auth/server.crt" "${OUT_DIR}/gateway/client.crt" "${OUT_DIR}/github/server.crt"
+chmod 600 "${OUT_DIR}/ca/ca.key" "${OUT_DIR}/auth/server.key" "${OUT_DIR}/gateway/client.key" "${OUT_DIR}/github/server.key" "${OUT_DIR}/audit/server.key"
+chmod 644 "${OUT_DIR}/ca/ca.crt" "${OUT_DIR}/auth/server.crt" "${OUT_DIR}/gateway/client.crt" "${OUT_DIR}/github/server.crt" "${OUT_DIR}/audit/server.crt"
 
 # Symlink control-plane/certs -> ../certs if control-plane directory exists
 if [ -d "control-plane" ] && [ ! -e "control-plane/certs" ]; then

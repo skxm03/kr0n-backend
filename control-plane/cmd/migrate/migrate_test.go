@@ -12,6 +12,7 @@ import (
 	_ "github.com/jackc/pgx/v5/stdlib"
 
 	authmigrations "github.com/skxm03/kr0n-backend/control-plane/internal/auth/migrations"
+	auditmigrations "github.com/skxm03/kr0n-backend/control-plane/internal/audit/migrations"
 	"github.com/skxm03/kr0n-backend/control-plane/internal/database"
 	secretsmigrations "github.com/skxm03/kr0n-backend/control-plane/internal/secrets/migrations"
 	smmigrations "github.com/skxm03/kr0n-backend/control-plane/internal/servicemanager/migrations"
@@ -320,8 +321,16 @@ func TestModularMigrationVersions(t *testing.T) {
 	if err != nil {
 		t.Fatalf("authmigrations: %v", err)
 	}
-	if authVer != 7 {
-		t.Errorf("expected auth latest migration version 7, got %d", authVer)
+	if authVer != 8 {
+		t.Errorf("expected auth latest migration version 8, got %d", authVer)
+	}
+
+	auditVer, err := database.LatestMigrationVersion(auditmigrations.FS)
+	if err != nil {
+		t.Fatalf("auditmigrations: %v", err)
+	}
+	if auditVer != 1 {
+		t.Errorf("expected audit latest migration version 1, got %d", auditVer)
 	}
 
 	smVer, err := database.LatestMigrationVersion(smmigrations.FS)
