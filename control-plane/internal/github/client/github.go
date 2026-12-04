@@ -338,7 +338,7 @@ func (c *HTTPClient) ExploreDirectory(ctx context.Context, token string, owner, 
 			if dirBlobSHAs[dir] == nil {
 				dirBlobSHAs[dir] = make(map[string]string)
 			}
-			dirBlobSHAs[dir][filename] = entry.SHA
+			dirBlobSHAs[dir][strings.ToLower(filename)] = entry.SHA
 
 			// Ensure ancestors exist in childDirs
 			cur := dir
@@ -359,27 +359,27 @@ func (c *HTTPClient) ExploreDirectory(ctx context.Context, token string, owner, 
 		return nil, ErrNotFound
 	}
 
-	fetchPackageJSONForDir := func(d string) func() ([]byte, error) {
-		return func() ([]byte, error) {
+	fetchFileForDir := func(d string) func(string) ([]byte, error) {
+		return func(name string) ([]byte, error) {
 			sha := ""
 			if dirBlobSHAs[d] != nil {
-				sha = dirBlobSHAs[d]["package.json"]
+				sha = dirBlobSHAs[d][strings.ToLower(name)]
 			}
 			if sha != "" {
 				return c.GetBlobContent(ctx, token, owner, repo, sha)
 			}
 			rel := strings.TrimPrefix(d, "/")
 			if rel != "" {
-				rel += "/package.json"
+				rel += "/" + name
 			} else {
-				rel = "package.json"
+				rel = name
 			}
 			return c.GetFileContent(ctx, token, owner, repo, rel, ref)
 		}
 	}
 
 	// Detect current directory
-	currFramework := presets.DetectFramework(dirFiles[normalizedTarget], fetchPackageJSONForDir(normalizedTarget))
+	currFramework := presets.DetectFramework(dirFiles[normalizedTarget], fetchFileForDir(normalizedTarget))
 	currChildrenSet := childDirs[normalizedTarget]
 	currChildren := make([]string, 0, len(currChildrenSet))
 	for ch := range currChildrenSet {
@@ -402,7 +402,7 @@ func (c *HTTPClient) ExploreDirectory(ctx context.Context, token string, owner, 
 	// Detect direct children
 	childInfos := make([]DirectoryInfo, 0, len(currChildren))
 	for _, ch := range currChildren {
-		chFramework := presets.DetectFramework(dirFiles[ch], fetchPackageJSONForDir(ch))
+		chFramework := presets.DetectFramework(dirFiles[ch], fetchFileForDir(ch))
 		childInfos = append(childInfos, DirectoryInfo{
 			Path:                     ch,
 			Name:                     getBaseDir(ch),

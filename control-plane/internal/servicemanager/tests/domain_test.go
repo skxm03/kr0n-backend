@@ -93,15 +93,19 @@ func TestResolveEffectiveBuildSettings_ToggleSemantics(t *testing.T) {
 
 func TestPresets_Catalog(t *testing.T) {
 	presets := domain.ListPresets()
-	if len(presets) != 4 {
-		t.Fatalf("expected exactly 4 presets, got %d", len(presets))
+	if len(presets) != 8 {
+		t.Fatalf("expected exactly 8 presets, got %d", len(presets))
 	}
 
 	expectedIDs := map[string]bool{
-		"nextjs": true,
-		"vite":   true,
-		"golang": true,
-		"other":  true,
+		"nextjs":  true,
+		"vite":    true,
+		"nodejs":  true,
+		"django":  true,
+		"fastapi": true,
+		"python":  true,
+		"golang":  true,
+		"other":   true,
 	}
 	for _, p := range presets {
 		if !expectedIDs[p.ID] {
@@ -113,6 +117,14 @@ func TestPresets_Catalog(t *testing.T) {
 	goSpec, ok := domain.LookupPreset("go")
 	if !ok || goSpec.ID != "golang" {
 		t.Fatalf("expected 'go' to lookup 'golang' preset, got (%+v, %v)", goSpec, ok)
+	}
+	nodeSpec, ok := domain.LookupPreset("node")
+	if !ok || nodeSpec.ID != "nodejs" {
+		t.Fatalf("expected 'node' to lookup 'nodejs' preset, got (%+v, %v)", nodeSpec, ok)
+	}
+	pySpec, ok := domain.LookupPreset("py")
+	if !ok || pySpec.ID != "python" {
+		t.Fatalf("expected 'py' to lookup 'python' preset, got (%+v, %v)", pySpec, ok)
 	}
 	autoSpec, ok := domain.LookupPreset("auto")
 	if !ok || autoSpec.ID != "other" {

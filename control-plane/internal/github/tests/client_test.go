@@ -2,6 +2,7 @@ package tests
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -227,6 +228,56 @@ func TestClient_ExploreDirectory_LazyExploration(t *testing.T) {
 	_, err = c.ExploreDirectory(ctx, "tok", "kr0n", "repo", "main", "/non-existent")
 	if !errors.Is(err, client.ErrNotFound) {
 		t.Fatalf("expected ErrNotFound for non-existent directory, got %v", err)
+	}
+}
+
+func TestClient_ExploreDirectory_PythonAndNode(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.Contains(r.URL.Path, "/git/trees/"):
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"sha": "tree-sha",
+				"tree": []map[string]any{
+					{"path": "services/fastapi-app/requirements.txt", "type": "blob", "sha": "sha-req"},
+					{"path": "services/fastapi-app/main.py", "type": "blob", "sha": "sha-main"},
+					{"path": "services/django-app/manage.py", "type": "blob", "sha": "sha-manage"},
+					{"path": "services/node-api/package.json", "type": "blob", "sha": "sha-pkg"},
+				},
+			})
+		case strings.HasSuffix(r.URL.Path, "/git/blobs/sha-req"):
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"encoding": "base64",
+				"content":  base64.StdEncoding.EncodeToString([]byte("fastapi>=0.115\nuvicorn\n")),
+			})
+		case strings.HasSuffix(r.URL.Path, "/git/blobs/sha-pkg"):
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"encoding": "base64",
+				"content":  base64.StdEncoding.EncodeToString([]byte(`{"dependencies":{"express":"^4.18.0"}}`)),
+			})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer server.Close()
+
+	c := client.NewHTTPClient(server.URL, client.WithHTTPClient(server.Client()))
+	res, err := c.ExploreDirectory(context.Background(), "tok", "kr0n", "repo", "main", "/services")
+	if err != nil {
+		t.Fatalf("ExploreDirectory /services: %v", err)
+	}
+	got := make(map[string]string, len(res.Children))
+	for _, ch := range res.Children {
+		got[ch.Path] = ch.DetectedPreset
+	}
+	want := map[string]string{
+		"/services/django-app":  "django",
+		"/services/fastapi-app": "fastapi",
+		"/services/node-api":    "nodejs",
+	}
+	for path, wantPreset := range want {
+		if got[path] != wantPreset {
+			t.Errorf("%s: got %q, want %q", path, got[path], wantPreset)
+		}
 	}
 }
 

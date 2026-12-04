@@ -42,7 +42,7 @@ const (
 
 // DetectionResult contains the detected framework identifier and suggested build commands.
 type DetectionResult struct {
-	Framework                string // "nextjs" | "vite" | "golang" | "other"
+	Framework                string // "nextjs" | "vite" | "nodejs" | "django" | "fastapi" | "python" | "golang" | "other"
 	SuggestedInstallCommand  string
 	SuggestedBuildCommand    string
 	SuggestedRunCommand      string
@@ -71,6 +71,46 @@ var catalog = []Spec{
 		DefaultOutputDirectory: "dist",
 	},
 	{
+		ID:                     "nodejs",
+		DisplayName:            "Node.js",
+		RailpackProvider:       "node",
+		Category:               CategoryBackend,
+		DefaultInstallCommand:  "npm install",
+		DefaultBuildCommand:    "",
+		DefaultRunCommand:      "npm start",
+		DefaultOutputDirectory: "",
+	},
+	{
+		ID:                     "django",
+		DisplayName:            "Django",
+		RailpackProvider:       "python",
+		Category:               CategoryFullstack,
+		DefaultInstallCommand:  "pip install -r requirements.txt",
+		DefaultBuildCommand:    "python manage.py collectstatic --noinput",
+		DefaultRunCommand:      "gunicorn app.wsgi:application",
+		DefaultOutputDirectory: "",
+	},
+	{
+		ID:                     "fastapi",
+		DisplayName:            "FastAPI",
+		RailpackProvider:       "python",
+		Category:               CategoryBackend,
+		DefaultInstallCommand:  "pip install -r requirements.txt",
+		DefaultBuildCommand:    "",
+		DefaultRunCommand:      "uvicorn main:app --host 0.0.0.0 --port 8000",
+		DefaultOutputDirectory: "",
+	},
+	{
+		ID:                     "python",
+		DisplayName:            "Python",
+		RailpackProvider:       "python",
+		Category:               CategoryBackend,
+		DefaultInstallCommand:  "pip install -r requirements.txt",
+		DefaultBuildCommand:    "",
+		DefaultRunCommand:      "python main.py",
+		DefaultOutputDirectory: "",
+	},
+	{
 		ID:                     "golang",
 		DisplayName:            "Go",
 		RailpackProvider:       "golang",
@@ -93,9 +133,15 @@ var catalog = []Spec{
 }
 
 var index = func() map[string]Spec {
-	m := make(map[string]Spec, len(catalog)+3)
+	m := make(map[string]Spec, len(catalog)+5)
 	for _, p := range catalog {
 		m[p.ID] = p
+	}
+	if nodeSpec, ok := m["nodejs"]; ok {
+		m["node"] = nodeSpec
+	}
+	if pySpec, ok := m["python"]; ok {
+		m["py"] = pySpec
 	}
 	if golangSpec, ok := m["golang"]; ok {
 		m["go"] = golangSpec
@@ -122,14 +168,14 @@ func Lookup(id string) (Spec, bool) {
 }
 
 // DetectPresetFromFiles inspects manifest filenames inside a directory and returns
-// "nextjs", "vite", "golang", or "other".
+// the detected preset ID (e.g. "nextjs", "vite", "nodejs", "django", "python", "golang", or "other").
 func DetectPresetFromFiles(files []string) string {
 	return DetectFramework(files, nil).Framework
 }
 
-// DetectFramework inspects manifest filenames and optionally package.json content to identify
-// Next.js, Vite, Go, or Other along with package-manager-tailored build commands.
-func DetectFramework(files []string, fetchPackageJSON func() ([]byte, error)) DetectionResult {
+// DetectFramework inspects manifest filenames and optionally manifest file contents to identify
+// Go, Node.js (Next.js, Vite, generic), Python (Django, FastAPI, generic), or Other.
+func DetectFramework(files []string, fetchFile func(filename string) ([]byte, error)) DetectionResult {
 	if len(files) == 0 {
 		return detectionFromSpec(index["other"])
 	}
@@ -152,14 +198,28 @@ func DetectFramework(files []string, fetchPackageJSON func() ([]byte, error)) De
 		return resultForNodeFramework("vite", pm)
 	}
 
-	if fileSet["package.json"] && fetchPackageJSON != nil {
-		if fw := detectNodeFrameworkFromPackageJSON(fetchPackageJSON); fw != "" {
-			return resultForNodeFramework(fw, pm)
+	if fileSet["package.json"] {
+		if fetchFile != nil {
+			if fw := detectNodeFrameworkFromPackageJSON(func() ([]byte, error) { return fetchFile("package.json") }); fw != "" {
+				return resultForNodeFramework(fw, pm)
+			}
 		}
+		if fileSet["index.html"] {
+			return resultForNodeFramework("vite", pm)
+		}
+		return resultForNodeFramework("nodejs", pm)
 	}
 
-	if fileSet["index.html"] && fileSet["package.json"] {
-		return resultForNodeFramework("vite", pm)
+	if hasPythonFiles(fileSet) {
+		if fileSet["manage.py"] {
+			return resultForPythonFramework("django", fileSet)
+		}
+		if fetchFile != nil {
+			if fw := detectPythonFrameworkFromManifests(fileSet, fetchFile); fw != "" {
+				return resultForPythonFramework(fw, fileSet)
+			}
+		}
+		return resultForPythonFramework("python", fileSet)
 	}
 
 	return detectionFromSpec(index["other"])
@@ -175,6 +235,73 @@ func hasGoFiles(fileSet map[string]bool) bool {
 		}
 	}
 	return false
+}
+
+func hasPythonFiles(fileSet map[string]bool) bool {
+	if fileSet["pyproject.toml"] || fileSet["requirements.txt"] || fileSet["setup.py"] ||
+		fileSet["pipfile"] || fileSet["poetry.lock"] || fileSet["uv.lock"] || fileSet["manage.py"] {
+		return true
+	}
+	for f := range fileSet {
+		if strings.HasSuffix(f, ".py") {
+			return true
+		}
+	}
+	return false
+}
+
+func detectPythonFrameworkFromManifests(fileSet map[string]bool, fetchFile func(string) ([]byte, error)) string {
+	for _, manifest := range []string{"requirements.txt", "pyproject.toml", "pipfile"} {
+		if !fileSet[manifest] {
+			continue
+		}
+		data, err := fetchFile(manifest)
+		if err != nil || len(data) == 0 {
+			continue
+		}
+		content := strings.ToLower(string(data))
+		if hasPythonDep(content, "django") {
+			return "django"
+		}
+		if hasPythonDep(content, "fastapi") {
+			return "fastapi"
+		}
+	}
+	return ""
+}
+
+func hasPythonDep(content, dep string) bool {
+	isIdent := func(b byte) bool {
+		return (b >= 'a' && b <= 'z') || (b >= '0' && b <= '9') || b == '_' || b == '-'
+	}
+	for offset := 0; offset < len(content); {
+		idx := strings.Index(content[offset:], dep)
+		if idx < 0 {
+			return false
+		}
+		start := offset + idx
+		end := start + len(dep)
+		beforeOK := start == 0 || !isIdent(content[start-1])
+		afterOK := end == len(content) || !isIdent(content[end])
+		if beforeOK && afterOK {
+			return true
+		}
+		offset = end
+	}
+	return false
+}
+
+func resultForPythonFramework(frameworkID string, fileSet map[string]bool) DetectionResult {
+	res := detectionFromSpec(index[frameworkID])
+	switch {
+	case fileSet["uv.lock"]:
+		res.SuggestedInstallCommand = "uv sync"
+	case fileSet["poetry.lock"]:
+		res.SuggestedInstallCommand = "poetry install"
+	case fileSet["pyproject.toml"] && !fileSet["requirements.txt"]:
+		res.SuggestedInstallCommand = "pip install ."
+	}
+	return res
 }
 
 func hasNextJSConfig(fileSet map[string]bool) bool {
@@ -268,6 +395,9 @@ func resultForNodeFramework(frameworkID string, pm PackageManager) DetectionResu
 		} else {
 			runCmd = fmt.Sprintf("%s run preview", pm)
 		}
+	case "nodejs":
+		buildCmd = ""
+		runCmd = fmt.Sprintf("%s start", pm)
 	}
 
 	return DetectionResult{
